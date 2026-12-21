@@ -1,0 +1,273 @@
+const express = require('express');
+const Match = require('../models/Match');
+const Ball = require('../models/Ball');
+const HttpError = require('../utils/httpError');
+const { formatBallEvent } = require('../services/scoringService');
+const { formatOvers, calculateRunRate, getCurrentOverIndex } = require('../utils/cricket');
+const { authenticate } = require('../middleware/authenticate');
+const { authorizeAdmin } = require('../middleware/authorizeAdmin');
+const { enforceChatRateLimit } = require('../middleware/rateLimiter');
+const predictionService = require('../services/predictionService');
+const leaderboardService = require('../services/leaderboardService');
+const chatService = require('../services/chatService');
+const commentaryService = require('../services/commentaryService');
+const { askMatch } = require('../services/askMatchService');
+const { getOrGenerateInningsSummary } = require('../services/summaryService');
+const { simulatorService } = require('../services/simulatorService');
+
+const router = express.Router();
+
+/**
+ * Helper to enrich a match document with derived display fields
+ * while preserving all original fields.
+ */
+function enrichMatch(doc) {
+  const m = typeof doc.toJSON === 'function' ? doc.toJSON() : { ...doc, id: doc._id };
+  const maxLegalBalls = (m.maxOvers || 20) * 6;
+  const remainingBalls = Math.max(0, maxLegalBalls - (m.legalBalls || 0));
+  const requiredRuns =
+    m.currentInnings === 2 && m.target !== null && m.target !== undefined
+      ? Math.max(0, m.target - (m.score || 0))
+      : null;
+
+  return {
+    ...m,
+    id: m._id,
+    overs: formatOvers(m.legalBalls),
+    runRate: calculateRunRate(m.score, m.legalBalls),
+    currentOverIndex: getCurrentOverIndex(m.legalBalls),
+    requiredRuns,
+    remainingBalls,
+    requiredRunRate:
+      requiredRuns !== null && remainingBalls > 0
+        ? ((requiredRuns / remainingBalls) * 6).toFixed(2)
+        : null,
+    isSimulatorRunning: simulatorService.isRunning(m._id),
+    teamA: m.teamA
+      ? {
+          ...m.teamA,
+          overs: formatOvers(m.teamA.legalBalls),
+          runRate: calculateRunRate(m.teamA.score, m.teamA.legalBalls),
+        }
+      : m.teamA,
+    teamB: m.teamB
+      ? {
+          ...m.teamB,
+          overs: formatOvers(m.teamB.legalBalls),
+          runRate: calculateRunRate(m.teamB.score, m.teamB.legalBalls),
+        }
+      : m.teamB,
+  };
+}
+
+// GET /api/matches
+router.get('/', async (_req, res, next) => {
+  try {
+    const matches = await Match.find().sort({ status: 1, scheduledAt: -1 });
+    // Strictly prioritize LIVE first, then UPCOMING, then COMPLETED
+    const order = { live: 0, upcoming: 1, completed: 2 };
+    const sorted = matches
+      .map(enrichMatch)
+      .sort((a, b) => {
+        const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+        if (diff !== 0) return diff;
+        if (a.isSimulatorRunning !== b.isSimulatorRunning) {
+          return a.isSimulatorRunning ? -1 : 1;
+        }
+        if (a._id === 'demo') return -1;
+        if (b._id === 'demo') return 1;
+        return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+      });
+    res.json({ matches: sorted });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id);
+    if (!match) throw new HttpError(404, 'Match not found');
+    res.json({ match: enrichMatch(match) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/balls?since=<seq>
+router.get('/:id/balls', async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    const match = await Match.findById(matchId).select('_id').lean();
+    if (!match) throw new HttpError(404, 'Match not found');
+
+    const rawSince = req.query.since;
+    const since =
+      rawSince === undefined || rawSince === ''
+        ? 0
+        : Number.parseInt(String(rawSince), 10);
+
+    if (!Number.isInteger(since) || since < 0) {
+      throw new HttpError(400, 'since query parameter must be a non-negative integer');
+    }
+
+    const ballDocs = await Ball.find({
+      matchId,
+      seq: { $gt: since },
+    })
+      .sort({ seq: 1 })
+      .lean();
+
+    const balls = ballDocs.map(formatBallEvent);
+    res.json({ balls });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/commentaries
+router.get('/:id/commentaries', async (req, res, next) => {
+  try {
+    const commentaries = await commentaryService.getCommentaries(req.params.id);
+    res.json({ commentaries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/predictions
+router.get('/:id/predictions', authenticate, async (req, res, next) => {
+  try {
+    const predictions = await predictionService.getUserPredictions(
+      req.params.id,
+      req.user._id
+    );
+    res.json({ predictions });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/predictions
+router.post('/:id/predictions', authenticate, async (req, res, next) => {
+  try {
+    const { innings, over, bucket } = req.body || {};
+    const prediction = await predictionService.submitPrediction({
+      matchId: req.params.id,
+      userId: req.user._id,
+      innings,
+      over,
+      bucket,
+    });
+    res.status(201).json({ prediction });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/leaderboard
+router.get('/:id/leaderboard', async (req, res, next) => {
+  try {
+    const matchId = req.params.id;
+    if (matchId !== 'all') {
+      const match = await Match.findById(matchId).select('_id').lean();
+      if (!match) throw new HttpError(404, 'Match not found');
+    }
+    const leaderboard = await leaderboardService.getLeaderboard(matchId);
+    res.json({ leaderboard });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/chat
+router.get('/:id/chat', async (req, res, next) => {
+  try {
+    const match = await Match.findById(req.params.id).select('_id').lean();
+    if (!match) throw new HttpError(404, 'Match not found');
+    const messages = await chatService.getChatHistory(req.params.id);
+    res.json({ messages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/chat
+// Order: Authenticate -> Rate Limit (5 / 10s) -> Validate -> AI Moderation (422 if abusive) -> Persist -> Broadcast
+router.post('/:id/chat', authenticate, enforceChatRateLimit, async (req, res, next) => {
+  try {
+    const { text } = req.body || {};
+    const message = await chatService.postChatMessage({
+      matchId: req.params.id,
+      user: req.user,
+      text,
+    });
+    res.status(201).json({ message });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/ask
+router.post('/:id/ask', authenticate, async (req, res, next) => {
+  try {
+    const { question } = req.body || {};
+    const result = await askMatch(req.params.id, question);
+    res.json({ answer: result.answer });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/matches/:id/summary?innings=<n>
+router.get('/:id/summary', async (req, res, next) => {
+  try {
+    const innings = req.query.innings ? Number(req.query.innings) : 1;
+    const summary = await getOrGenerateInningsSummary(req.params.id, innings, { force: false });
+    res.json({ summary });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/summary (regenerate on demand)
+router.post('/:id/summary', authenticate, async (req, res, next) => {
+  try {
+    const innings = req.body?.innings ? Number(req.body.innings) : 1;
+    const summary = await getOrGenerateInningsSummary(req.params.id, innings, { force: true });
+    res.json({ summary });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/matches/:id/simulate — Admin-only simulator control
+router.post('/:id/simulate', authenticate, authorizeAdmin, async (req, res, next) => {
+  try {
+    const action = String(req.body?.action || 'start').toLowerCase();
+    const intervalMs = req.body?.intervalMs;
+    const autoResetOnComplete = req.body?.autoResetOnComplete;
+    const matchId = req.params.id;
+
+    let result;
+    if (action === 'start' || action === 'resume') {
+      result = await simulatorService.start(matchId, { intervalMs, autoResetOnComplete });
+    } else if (action === 'pause') {
+      result = await simulatorService.pause(matchId);
+    } else if (action === 'stop') {
+      result = await simulatorService.stop(matchId);
+    } else if (action === 'reset') {
+      result = await simulatorService.reset(matchId);
+    } else {
+      throw new HttpError(400, 'Invalid simulator action. Allowed: start, pause, resume, stop, reset');
+    }
+
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+module.exports = router;
+module.exports.enrichMatch = enrichMatch;

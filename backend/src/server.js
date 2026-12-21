@@ -1,0 +1,64 @@
+const http = require('http');
+const env = require('./config/env');
+const { connectDB, disconnectDB } = require('./config/db');
+const { createApp } = require('./app');
+const { attachWebSocketServer } = require('./websocket/websocketServer');
+const { seedDatabase } = require('./seed/seed');
+const { simulatorService } = require('./services/simulatorService');
+const { schedulerService } = require('./services/schedulerService');
+
+async function startServer() {
+  await connectDB();
+  console.log('[DB] Connected to MongoDB');
+
+  // Idempotent seed ensures Admin account & 'demo' match exist
+  await seedDatabase({ silent: false });
+
+  // Start automatic scheduled match launcher
+  schedulerService.start(5000);
+
+  // Resume any match that was actively running before server restart
+  const Match = require('./models/Match');
+  const interruptedMatches = await Match.find({
+    status: 'live',
+    simulatorStatus: 'running',
+  })
+    .select('_id name')
+    .lean();
+  for (const m of interruptedMatches) {
+    console.log(`[Server] Resuming live simulator for "${m.name}" (${m._id})`);
+    simulatorService.start(m._id).catch((err) =>
+      console.error(`[Server] Failed to resume simulator for ${m._id}:`, err.message)
+    );
+  }
+
+  const app = createApp();
+  const server = http.createServer(app);
+
+  // Attach native WebSocket server at exact path /ws
+  attachWebSocketServer(server);
+
+  server.listen(env.PORT, () => {
+    console.log(`[Server] Krikbuzz Live API listening on http://localhost:${env.PORT}`);
+    console.log(`[WS] WebSocket endpoint ready at ws://localhost:${env.PORT}/ws?matchId=demo&since=0`);
+  });
+
+  const shutdown = async (signal) => {
+    console.log(`\n[Server] Received ${signal}, shutting down cleanly...`);
+    schedulerService.stop();
+    simulatorService.stopAll();
+    server.close(async () => {
+      await disconnectDB();
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 5000).unref();
+  };
+
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+startServer().catch((err) => {
+  console.error('[Server] Startup failed:', err);
+  process.exit(1);
+});
