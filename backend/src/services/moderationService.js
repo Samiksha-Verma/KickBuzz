@@ -6,9 +6,10 @@ const gemini = require('./geminiService');
  */
 const ABUSIVE_PATTERNS = [
   /\b(fuck|fucking|fucked|fucker|shit|bitch|bastard|asshole|dickhead|motherfucker|cunt|slut|whore)\b/i,
-  /\b(kill\s+yourself|go\s+die|kys|murder\s+you|i\s+will\s+kill)\b/i,
-  /\b(idiot|moron|stupid\s+fool|dumbass|scumbag|loser\s+trash)\b/i,
+  /\b(kill\s+yourself|go\s+die|kys|murder\s+you|i\s+will\s+kill|die\s+you)\b/i,
+  /\b(idiot|moron|stupid\s+fool|dumbass|scumbag|loser\s+trash|worthless|piece\s+of\s+trash|piece\s+of\s+garbage|total\s+garbage|pathetic\s+loser|nobody\s+wants\s+you)\b/i,
   /\b(nigger|faggot|retard|spic|chink)\b/i,
+  /\b(chutiya|madarchod|bhenchod|mc|bc|bsdk|gandu|harami|kamina|kutta|suar|randi)\b/i,
 ];
 
 function localCheck(text) {

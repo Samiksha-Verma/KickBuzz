@@ -2,6 +2,7 @@ const env = require('../config/env');
 
 let cachedClient = null;
 let cachedKey = null;
+let quotaCooldownUntil = 0;
 
 function isConfigured() {
   return Boolean(
@@ -9,6 +10,10 @@ function isConfigured() {
       !env.GEMINI_API_KEY.startsWith('replace_with_') &&
       env.GEMINI_API_KEY.length > 10
   );
+}
+
+function isTemporarilyRateLimited() {
+  return Date.now() < quotaCooldownUntil;
 }
 
 function getClient() {
@@ -35,6 +40,9 @@ async function generateText(prompt, { timeoutMs = 8000, temperature = 0.2, syste
   const client = getClient();
   if (!client) {
     throw new Error('GEMINI_NOT_CONFIGURED');
+  }
+  if (isTemporarilyRateLimited()) {
+    throw new Error('GEMINI_QUOTA_COOLDOWN');
   }
 
   let timer;
@@ -64,6 +72,14 @@ async function generateText(prompt, { timeoutMs = 8000, temperature = 0.2, syste
       throw new Error('GEMINI_EMPTY_RESPONSE');
     }
     return text;
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (err?.status === 429 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('"code":429')) {
+      // Back off briefly (60s for RPM, 5m for daily quota) so fallback runs instantly
+      const isDaily = msg.includes('PerDay');
+      quotaCooldownUntil = Date.now() + (isDaily ? 5 * 60_000 : 60_000);
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }

@@ -11,7 +11,11 @@ const predictionService = require('../services/predictionService');
 const leaderboardService = require('../services/leaderboardService');
 const chatService = require('../services/chatService');
 const commentaryService = require('../services/commentaryService');
-const { askMatch } = require('../services/askMatchService');
+const {
+  askMatch,
+  getConversationHistory,
+  clearConversationHistory,
+} = require('../services/askMatchService');
 const { getOrGenerateInningsSummary } = require('../services/summaryService');
 const { simulatorService } = require('../services/simulatorService');
 
@@ -209,12 +213,42 @@ router.post('/:id/chat', authenticate, enforceChatRateLimit, async (req, res, ne
   }
 });
 
+// GET /api/matches/:id/ask/history — retrieve persisted conversation history for current user
+router.get('/:id/ask/history', authenticate, async (req, res, next) => {
+  try {
+    const key = req.query.scope === 'global' ? 'global' : req.params.id;
+    const messages = await getConversationHistory(req.user._id, key);
+    res.json({ messages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// DELETE /api/matches/:id/ask/history — clear conversation history for current user
+router.delete('/:id/ask/history', authenticate, async (req, res, next) => {
+  try {
+    const key = req.query.scope === 'global' ? 'global' : req.params.id;
+    await clearConversationHistory(req.user._id, key);
+    res.json({ cleared: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/matches/:id/ask
 router.post('/:id/ask', authenticate, async (req, res, next) => {
   try {
-    const { question } = req.body || {};
-    const result = await askMatch(req.params.id, question);
-    res.json({ answer: result.answer });
+    const { question, conversationKey } = req.body || {};
+    const result = await askMatch(req.params.id, question, {
+      userId: req.user._id,
+      conversationKey: conversationKey || req.params.id,
+    });
+    res.json({
+      answer: result.answer,
+      intent: result.intent,
+      resolvedMatchIds: result.resolvedMatchIds,
+      language: result.language,
+    });
   } catch (err) {
     next(err);
   }

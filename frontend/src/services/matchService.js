@@ -36,9 +36,27 @@ export async function regenerateInningsSummary(matchId, innings = 1) {
   return data.summary;
 }
 
-export async function askMatchQuestion(matchId, question) {
-  const { data } = await api.post(`/api/matches/${encodeURIComponent(matchId)}/ask`, {
+export async function askMatchQuestion(matchId, question, conversationKey = 'global') {
+  const safeId = matchId || 'global';
+  const { data } = await api.post(`/api/matches/${encodeURIComponent(safeId)}/ask`, {
     question,
+    conversationKey,
   });
   return data.answer;
+}
+
+export async function fetchAskHistory(matchId = 'global', scope = 'global') {
+  const safeId = matchId || 'global';
+  const { data } = await api.get(
+    `/api/matches/${encodeURIComponent(safeId)}/ask/history?scope=${encodeURIComponent(scope)}`
+  );
+  return data.messages || [];
+}
+
+export async function clearAskHistory(matchId = 'global', scope = 'global') {
+  const safeId = matchId || 'global';
+  const { data } = await api.delete(
+    `/api/matches/${encodeURIComponent(safeId)}/ask/history?scope=${encodeURIComponent(scope)}`
+  );
+  return data;
 }
