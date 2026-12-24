@@ -198,7 +198,10 @@ export default function LiveMatch() {
   return (
     <FanLayout title="Live Match Centre">
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm"
+        >
           {error}
         </div>
       )}
@@ -376,32 +379,67 @@ export default function LiveMatch() {
           </section>
 
           {/* Match Navigation Tabs */}
-          <nav
-            aria-label="Match Sections"
-            className="flex items-center gap-gutter-sm border-b border-outline-variant pb-gutter-sm overflow-x-auto"
-          >
-            {[
+          {(() => {
+            const tabs = [
               { id: 'overview', label: 'Overview' },
               { id: 'scorecard', label: 'Scorecard' },
               { id: 'commentary', label: 'Commentary' },
-            ].map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className={`px-4 py-2 rounded-DEFAULT font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ${
-                  activeTab === t.id
-                    ? 'bg-primary-container text-on-primary-container'
-                    : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
-                }`}
+            ];
+            const handleTabKeyDown = (e, idx) => {
+              let nextIdx = null;
+              if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+              else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+              else if (e.key === 'Home') nextIdx = 0;
+              else if (e.key === 'End') nextIdx = tabs.length - 1;
+              if (nextIdx !== null) {
+                e.preventDefault();
+                const nextTab = tabs[nextIdx];
+                setActiveTab(nextTab.id);
+                const btn = document.getElementById(`match-tab-${nextTab.id}`);
+                if (btn) btn.focus();
+              }
+            };
+            return (
+              <div
+                role="tablist"
+                aria-label="Match Sections"
+                className="flex items-center gap-gutter-sm border-b border-outline-variant pb-gutter-sm overflow-x-auto"
               >
-                {t.label}
-              </button>
-            ))}
-          </nav>
+                {tabs.map((t, idx) => {
+                  const selected = activeTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      id={`match-tab-${t.id}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      aria-controls={`match-panel-${activeTab}`}
+                      tabIndex={selected ? 0 : -1}
+                      onClick={() => setActiveTab(t.id)}
+                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      className={`px-4 py-2 rounded-DEFAULT font-label text-label-lg whitespace-nowrap transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary ${
+                        selected
+                          ? 'bg-primary-container text-on-primary-container'
+                          : 'text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })()}
 
           {/* Two-Column Content Layout */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start">
+          <div
+            id={`match-panel-${activeTab}`}
+            role="tabpanel"
+            aria-labelledby={`match-tab-${activeTab}`}
+            tabIndex={0}
+            className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-start"
+          >
             {/* Left Column: Scorecard & Recent Overs */}
             <div
               className={`${

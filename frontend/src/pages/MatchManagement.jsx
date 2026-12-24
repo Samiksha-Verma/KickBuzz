@@ -5,6 +5,7 @@ import { fetchMatches } from '../services/matchService';
 import { createMatch, updateMatch, deleteMatch } from '../services/adminService';
 import { formatOvers } from '../utils/cricket';
 import { IconPlus, IconClose, IconSearch, IconWarning } from '../components/common/Icons';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 function toLocalDatetimeInput(dateValue) {
   const d = dateValue ? new Date(dateValue) : new Date(Date.now() + 5 * 60_000);
@@ -39,6 +40,17 @@ export default function MatchManagement() {
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  const matchModalRef = useAccessibleModal(
+    modalOpen,
+    useCallback(() => setModalOpen(false), []),
+    { disableEscape: saving }
+  );
+  const deleteModalRef = useAccessibleModal(
+    Boolean(deleteTarget),
+    useCallback(() => setDeleteTarget(null), []),
+    { disableEscape: deleting }
+  );
 
   const loadMatches = useCallback(async () => {
     try {
@@ -182,12 +194,25 @@ export default function MatchManagement() {
       </div>
 
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
-          {error}
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm flex items-center justify-between gap-gutter-sm"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={loadMatches}
+            className="px-2.5 py-1 rounded-DEFAULT border border-current font-label text-label-sm hover:opacity-90 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
       {feedback && (
-        <div className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-3 font-body text-body-sm">
+        <div
+          role="status"
+          className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-3 font-body text-body-sm"
+        >
           {feedback}
         </div>
       )}
@@ -218,17 +243,19 @@ export default function MatchManagement() {
           <IconSearch className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="search"
+            aria-label="Search matches"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by Match ID, Team A, Team B, or format..."
-            className="w-full pl-10 pr-3.5 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            className="w-full pl-10 pr-3.5 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-gutter-sm">
+        <div className="flex flex-wrap items-center gap-gutter-sm" role="group" aria-label="Filter matches by status">
           {['ALL', 'LIVE', 'UPCOMING', 'COMPLETED'].map((st) => (
             <button
               key={st}
               type="button"
+              aria-pressed={statusFilter === st}
               onClick={() => setStatusFilter(st)}
               className={`px-3 py-2 rounded-DEFAULT font-label text-label-md whitespace-nowrap ${
                 statusFilter === st
@@ -376,15 +403,21 @@ export default function MatchManagement() {
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="match-modal-title"
           className="fixed inset-0 z-50 bg-surface/80 flex items-center justify-center p-gutter-md"
         >
-          <div className="w-full max-w-lg bg-surface-container border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+          <div
+            ref={matchModalRef}
+            tabIndex={-1}
+            className="w-full max-w-lg max-h-[90vh] overflow-y-auto bg-surface-container border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl"
+          >
             <div className="flex items-center justify-between pb-gutter-sm border-b border-outline-variant">
-              <h2 className="font-headline text-headline-md text-on-surface">
+              <h2 id="match-modal-title" className="font-headline text-headline-md text-on-surface">
                 {editingId ? `Edit Match (${editingId})` : 'Create New Match'}
               </h2>
               <button
                 type="button"
+                aria-label="Close match dialog"
                 onClick={() => setModalOpen(false)}
                 className="w-8 h-8 rounded-DEFAULT bg-surface-container-high text-on-surface-variant hover:text-on-surface flex items-center justify-center"
               >
@@ -527,15 +560,22 @@ export default function MatchManagement() {
         <div
           role="alertdialog"
           aria-modal="true"
+          aria-labelledby="delete-match-modal-title"
           className="fixed inset-0 z-50 bg-surface/80 flex items-center justify-center p-gutter-md"
         >
-          <div className="w-full max-w-md bg-surface-container border border-error/50 rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+          <div
+            ref={deleteModalRef}
+            tabIndex={-1}
+            className="w-full max-w-md bg-surface-container border border-error/50 rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl"
+          >
             <div className="flex items-start gap-gutter-sm">
               <div className="w-9 h-9 rounded-DEFAULT bg-error-container text-on-error-container flex items-center justify-center shrink-0">
                 <IconWarning className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="font-title text-title-lg text-on-surface">Delete Match?</h2>
+                <h2 id="delete-match-modal-title" className="font-title text-title-lg text-on-surface">
+                  Delete Match?
+                </h2>
                 <p className="font-body text-body-sm text-on-surface-variant mt-1">
                   Permanently delete <strong className="text-on-surface">{deleteTarget.name}</strong>{' '}
                   (<span className="font-mono">{deleteTarget.id}</span>) along with all its balls,

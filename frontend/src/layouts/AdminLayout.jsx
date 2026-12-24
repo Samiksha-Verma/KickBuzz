@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { NavLink, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { getInitials } from '../utils/cricket';
@@ -23,6 +23,18 @@ export function AdminLayout({ title = 'Admin Dashboard', children }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!sidebarOpen && !menuOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setSidebarOpen(false);
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sidebarOpen, menuOpen]);
+
   const handleLogout = () => {
     logout();
     navigate('/login');
@@ -36,6 +48,7 @@ export function AdminLayout({ title = 'Admin Dashboard', children }) {
           <button
             type="button"
             aria-label="Toggle navigation"
+            aria-expanded={sidebarOpen}
             onClick={() => setSidebarOpen((v) => !v)}
             className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container-high border border-outline-variant text-on-surface"
           >

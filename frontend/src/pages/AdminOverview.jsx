@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { fetchAdminOverview } from '../services/adminService';
@@ -9,25 +9,23 @@ export default function AdminOverview() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let active = true;
-    async function load() {
-      try {
-        const res = await fetchAdminOverview();
-        if (active) setData(res);
-      } catch (err) {
-        if (active) setError(err.message || 'Failed to load admin overview.');
-      } finally {
-        if (active) setLoading(false);
-      }
+  const loadOverview = useCallback(async () => {
+    setError('');
+    try {
+      const res = await fetchAdminOverview();
+      setData(res);
+    } catch (err) {
+      setError(err.message || 'Failed to load admin overview.');
+    } finally {
+      setLoading(false);
     }
-    load();
-    const t = setInterval(load, 5000);
-    return () => {
-      active = false;
-      clearInterval(t);
-    };
   }, []);
+
+  useEffect(() => {
+    loadOverview();
+    const t = setInterval(loadOverview, 5000);
+    return () => clearInterval(t);
+  }, [loadOverview]);
 
   const kpis = data?.kpis || {};
   const matches = data?.matches || [];
@@ -58,13 +56,23 @@ export default function AdminOverview() {
       </div>
 
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
-          {error}
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm flex items-center justify-between gap-gutter-sm"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={loadOverview}
+            className="px-2.5 py-1 rounded-DEFAULT border border-current font-label text-label-sm hover:opacity-90 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 
       {/* Top KPI Cards */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
+      <section aria-label="Platform metrics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-md">
         <div className="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-1">
           <span className="font-label text-label-sm text-on-surface-variant">TOTAL USERS</span>
           <p className="font-mono text-mono-lg text-on-surface tabular-nums mt-1">
@@ -107,10 +115,10 @@ export default function AdminOverview() {
       </section>
 
       {/* Match Activity Table */}
-      <section className="bg-surface-container border border-outline-variant rounded-md overflow-hidden">
+      <section aria-labelledby="admin-match-activity-heading" className="bg-surface-container border border-outline-variant rounded-md overflow-hidden">
         <div className="px-gutter-lg py-gutter-md border-b border-outline-variant flex items-center justify-between gap-gutter-sm">
           <div>
-            <h2 className="font-headline text-headline-md text-on-surface">Match Activity</h2>
+            <h2 id="admin-match-activity-heading" className="font-headline text-headline-md text-on-surface">Match Activity</h2>
             <p className="font-body text-body-sm text-on-surface-variant">
               Stored matches and quick administrative actions.
             </p>
@@ -123,13 +131,20 @@ export default function AdminOverview() {
           <table className="w-full text-left border-collapse">
             <thead className="bg-surface-container-high border-b border-outline">
               <tr>
-                <th className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Match</th>
-                <th className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Current Score</th>
-                <th className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Status</th>
-                <th className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant text-right">Actions</th>
+                <th scope="col" className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Match</th>
+                <th scope="col" className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Current Score</th>
+                <th scope="col" className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant">Status</th>
+                <th scope="col" className="px-gutter-md py-3 font-label text-label-md text-on-surface-variant text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant">
+              {!loading && matches.length === 0 && (
+                <tr>
+                  <td colSpan={4} className="px-gutter-md py-6 text-center text-on-surface-variant font-body text-body-sm">
+                    No matches stored yet. Create a match from Match Management.
+                  </td>
+                </tr>
+              )}
               {matches.map((m) => (
                 <tr key={m.id}>
                   <td className="px-gutter-md py-3">
@@ -169,6 +184,7 @@ export default function AdminOverview() {
                     <div className="inline-flex items-center gap-2">
                       <Link
                         to="/admin/matches"
+                        aria-label={`Manage ${m.teamA?.name} vs ${m.teamB?.name}`}
                         className="px-3 py-1.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-label text-label-sm hover:border-primary"
                       >
                         Manage
@@ -176,6 +192,7 @@ export default function AdminOverview() {
                       {m.status === 'completed' ? (
                         <Link
                           to={`/summary?matchId=${encodeURIComponent(m.id)}`}
+                          aria-label={`Summary for ${m.teamA?.name} vs ${m.teamB?.name}`}
                           className="px-3 py-1.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface-variant font-label text-label-sm hover:text-on-surface"
                         >
                           Summary
@@ -183,6 +200,7 @@ export default function AdminOverview() {
                       ) : (
                         <Link
                           to={`/admin/simulator?matchId=${encodeURIComponent(m.id)}`}
+                          aria-label={`Simulate ${m.teamA?.name} vs ${m.teamB?.name}`}
                           className="px-3 py-1.5 rounded-DEFAULT bg-primary-container text-on-primary-container font-label text-label-sm hover:opacity-90"
                         >
                           Simulate
@@ -220,17 +238,23 @@ export default function AdminOverview() {
         <div className="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
           <h2 className="font-title text-title-md text-on-surface">Latest Registered Users</h2>
           <div className="flex flex-col divide-y divide-outline-variant">
-            {(data?.recentUsers || []).map((u) => (
-              <div key={u.id} className="py-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="font-body text-body-md text-on-surface truncate">{u.name}</p>
-                  <p className="font-body text-body-sm text-on-surface-variant truncate">{u.email}</p>
+            {(data?.recentUsers || []).length === 0 ? (
+              <p className="font-body text-body-sm text-on-surface-variant py-3">
+                No registered users found.
+              </p>
+            ) : (
+              (data?.recentUsers || []).map((u) => (
+                <div key={u.id} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-body text-body-md text-on-surface truncate">{u.name}</p>
+                    <p className="font-body text-body-sm text-on-surface-variant truncate">{u.email}</p>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-surface-container-high font-mono text-label-sm text-on-surface-variant uppercase shrink-0">
+                    {u.role}
+                  </span>
                 </div>
-                <span className="px-2 py-0.5 rounded bg-surface-container-high font-mono text-label-sm text-on-surface-variant uppercase shrink-0">
-                  {u.role}
-                </span>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
 

@@ -63,6 +63,15 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
     };
   }, [user, activeMatchId]);
 
+  useEffect(() => {
+    if (!sidebarOpen) return undefined;
+    const onKey = (e) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [sidebarOpen]);
+
   const handleLogout = () => {
     logout();
     navigate('/login');
@@ -76,6 +85,7 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
           <button
             type="button"
             aria-label="Toggle navigation"
+            aria-expanded={sidebarOpen}
             onClick={() => setSidebarOpen((v) => !v)}
             className="lg:hidden inline-flex items-center justify-center w-9 h-9 rounded-DEFAULT bg-surface-container-high border border-outline-variant text-on-surface"
           >

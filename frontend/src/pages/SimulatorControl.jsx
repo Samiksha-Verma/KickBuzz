@@ -11,6 +11,7 @@ import {
   IconStop,
   IconPause,
 } from '../components/common/Icons';
+import { useAccessibleModal } from '../hooks/useAccessibleModal';
 
 export default function SimulatorControl() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -26,6 +27,11 @@ export default function SimulatorControl() {
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
+  const stopModalRef = useAccessibleModal(
+    confirmStopOpen,
+    useCallback(() => setConfirmStopOpen(false), []),
+    { disableEscape: busy }
+  );
 
   // Only allow simulator control for non-completed matches (live & upcoming)
   const simulatableMatches = matches.filter((m) => m.status !== 'completed');
@@ -145,12 +151,18 @@ export default function SimulatorControl() {
       </div>
 
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm"
+        >
           {error}
         </div>
       )}
       {feedback && (
-        <div className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-3 font-body text-body-sm">
+        <div
+          role="status"
+          className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-3 font-body text-body-sm"
+        >
           {feedback}
         </div>
       )}
@@ -339,13 +351,17 @@ export default function SimulatorControl() {
           ) : (
             <>
               <div className="flex flex-col gap-gutter-xs">
-                <label className="font-label text-label-sm text-on-surface-variant">
+                <label
+                  htmlFor="ball-cadence-select"
+                  className="font-label text-label-sm text-on-surface-variant"
+                >
                   Ball Cadence
                 </label>
                 <select
+                  id="ball-cadence-select"
                   value={intervalMs}
                   onChange={(e) => setIntervalMs(Number(e.target.value))}
-                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-mono text-mono-sm focus:outline-none focus:border-primary"
+                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-mono text-mono-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                 >
                   <option value={3000}>3.0s per ball (spec default)</option>
                   <option value={2000}>2.0s per ball (fast)</option>
@@ -504,15 +520,20 @@ export default function SimulatorControl() {
         <div
           role="alertdialog"
           aria-modal="true"
+          aria-labelledby="stop-sim-modal-title"
           className="fixed inset-0 z-50 bg-surface/80 flex items-center justify-center p-gutter-md"
         >
-          <div className="w-full max-w-md bg-surface-container border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl">
+          <div
+            ref={stopModalRef}
+            tabIndex={-1}
+            className="w-full max-w-md bg-surface-container border border-outline rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-xl"
+          >
             <div className="flex items-start gap-gutter-sm">
               <div className="w-9 h-9 rounded-DEFAULT bg-error-container text-on-error-container flex items-center justify-center shrink-0">
                 <IconWarning className="w-5 h-5" />
               </div>
               <div>
-                <h2 className="font-title text-title-lg text-on-surface">
+                <h2 id="stop-sim-modal-title" className="font-title text-title-lg text-on-surface">
                   Stop Automated Simulator?
                 </h2>
                 <p className="font-body text-body-sm text-on-surface-variant mt-1">

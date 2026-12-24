@@ -55,6 +55,7 @@ export default function Leaderboard() {
         <div className="flex flex-wrap items-center gap-gutter-sm" role="group" aria-label="Filter by match">
           <button
             type="button"
+            aria-pressed={activeMatchId === 'all'}
             onClick={() => setActiveMatchId('all')}
             className={`px-3 py-1.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors duration-state-change ${
               activeMatchId === 'all'
@@ -68,6 +69,7 @@ export default function Leaderboard() {
             <button
               key={m.id}
               type="button"
+              aria-pressed={activeMatchId === m.id}
               onClick={() => setActiveMatchId(m.id)}
               className={`px-3 py-1.5 rounded-full font-label text-label-md whitespace-nowrap transition-colors duration-state-change ${
                 activeMatchId === m.id
@@ -122,8 +124,18 @@ export default function Leaderboard() {
       </section>
 
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
-          {error}
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm flex items-center justify-between gap-gutter-sm"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => loadLeaderboard(activeMatchId)}
+            className="px-2.5 py-1 rounded-DEFAULT border border-current font-label text-label-sm hover:opacity-90 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
 

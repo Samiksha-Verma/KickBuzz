@@ -221,7 +221,10 @@ export default function LiveChat() {
           )}
 
           {generalError && (
-            <div className="mx-gutter-lg mt-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-error-container border border-error/40 text-on-error-container font-body text-body-sm">
+            <div
+              role="alert"
+              className="mx-gutter-lg mt-gutter-md px-gutter-md py-gutter-sm rounded-DEFAULT bg-error-container border border-error/40 text-on-error-container font-body text-body-sm"
+            >
               {generalError}
             </div>
           )}
@@ -250,6 +253,9 @@ export default function LiveChat() {
           ) : (
             <div
               ref={feedRef}
+              role="log"
+              aria-live="polite"
+              aria-label="Live match chat messages"
               className="p-gutter-lg flex flex-col gap-gutter-md max-h-[460px] overflow-y-auto"
             >
               {messages.map((m) => {
@@ -326,11 +332,12 @@ export default function LiveChat() {
             <form className="flex items-center gap-gutter-sm" onSubmit={handleSubmit}>
               <input
                 type="text"
+                aria-label="Write a chat message"
                 maxLength={200}
                 value={text}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="Write a message about the match..."
-                className="flex-1 px-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
               />
               <button
                 type="submit"

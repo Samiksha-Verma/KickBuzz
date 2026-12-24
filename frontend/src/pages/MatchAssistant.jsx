@@ -169,6 +169,9 @@ export default function MatchAssistant() {
         <section className="lg:col-span-2 bg-surface-container border border-outline-variant rounded-md flex flex-col justify-between min-h-[580px] overflow-hidden">
           <div
             ref={threadRef}
+            role="log"
+            aria-live="polite"
+            aria-label="Ask the Match conversation"
             className="flex-1 p-gutter-lg flex flex-col gap-gutter-lg max-h-[520px] overflow-y-auto"
           >
             {!historyLoaded ? (
@@ -266,19 +269,22 @@ export default function MatchAssistant() {
             </div>
 
             {inputError && (
-              <p className="font-body text-body-sm text-error">{inputError}</p>
+              <p role="alert" className="font-body text-body-sm text-error">
+                {inputError}
+              </p>
             )}
 
             <form className="flex items-center gap-gutter-sm" onSubmit={handleSubmit}>
               <input
                 type="text"
+                aria-label="Ask a cricket question"
                 value={question}
                 onChange={(e) => {
                   setQuestion(e.target.value);
                   if (inputError) setInputError('');
                 }}
                 placeholder="Ask anything in English, Hindi, or Hinglish..."
-                className="flex-1 px-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
               />
               <button
                 type="submit"

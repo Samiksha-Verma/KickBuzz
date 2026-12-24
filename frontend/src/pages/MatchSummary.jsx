@@ -118,6 +118,7 @@ export default function MatchSummary() {
             <button
               key={inn}
               type="button"
+              aria-pressed={selectedInnings === inn}
               disabled={refreshing}
               onClick={() => handleInningsChange(inn)}
               className={`px-3 py-1.5 rounded-DEFAULT font-label text-label-sm transition-colors duration-state-change ${
@@ -141,12 +142,25 @@ export default function MatchSummary() {
       </div>
 
       {error && (
-        <div className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm">
-          {error}
+        <div
+          role="alert"
+          className="bg-error-container border border-error/40 text-on-error-container rounded-md px-gutter-md py-3 font-body text-body-sm flex items-center justify-between gap-gutter-sm"
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => loadSummary(matchId, selectedInnings, { force: false })}
+            className="px-2.5 py-1 rounded-DEFAULT border border-current font-label text-label-sm hover:opacity-90 shrink-0"
+          >
+            Retry
+          </button>
         </div>
       )}
       {notice && (
-        <div className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-2.5 font-body text-body-sm">
+        <div
+          role="status"
+          className="bg-primary-container border border-primary/40 text-on-primary-container rounded-md px-gutter-md py-2.5 font-body text-body-sm"
+        >
           {notice}
         </div>
       )}
