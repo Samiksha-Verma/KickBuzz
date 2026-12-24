@@ -131,11 +131,10 @@ export default function MatchManagement() {
     }
   };
 
-  const toggleStatus = async (m) => {
-    const next = m.status === 'live' ? 'completed' : 'live';
+  const markCompleted = async (m) => {
     try {
-      await updateMatch(m.id, { status: next });
-      setFeedback(`Updated ${m.id} status to ${next.toUpperCase()}.`);
+      await updateMatch(m.id, { status: 'completed' });
+      setFeedback(`Updated ${m.id} status to COMPLETED.`);
       await loadMatches();
     } catch (err) {
       setError(err.message || 'Could not update status.');
@@ -290,18 +289,28 @@ export default function MatchManagement() {
                       )}
                     </td>
                     <td className="px-gutter-md py-3.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap ${
-                          m.status === 'live'
-                            ? 'bg-primary-container text-on-primary-container'
-                            : m.status === 'upcoming'
-                            ? 'bg-secondary-container text-on-secondary-container'
-                            : 'bg-surface-container-high border border-outline text-on-surface-variant'
-                        }`}
-                      >
-                        {m.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
-                        <span>{m.status.toUpperCase()}</span>
-                      </span>
+                      {(() => {
+                        const isPaused = m.status === 'live' && m.simulatorStatus === 'paused';
+                        const badgeLabel = isPaused ? 'PAUSED' : m.status.toUpperCase();
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap ${
+                              isPaused
+                                ? 'bg-secondary-container text-on-secondary-container'
+                                : m.status === 'live'
+                                ? 'bg-primary-container text-on-primary-container'
+                                : m.status === 'upcoming'
+                                ? 'bg-secondary-container text-on-secondary-container'
+                                : 'bg-surface-container-high border border-outline text-on-surface-variant'
+                            }`}
+                          >
+                            {m.status === 'live' && !isPaused && (
+                              <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                            )}
+                            <span>{badgeLabel}</span>
+                          </span>
+                        );
+                      })()}
                     </td>
                     <td className="px-gutter-md py-3.5 font-mono text-mono-sm text-primary tabular-nums">
                       {m.score}/{m.wickets} ({formatOvers(m.legalBalls)})
@@ -336,13 +345,13 @@ export default function MatchManagement() {
                         >
                           Edit
                         </button>
-                        {m.status !== 'completed' && (
+                        {m.status === 'live' && (
                           <button
                             type="button"
-                            onClick={() => toggleStatus(m)}
+                            onClick={() => markCompleted(m)}
                             className="px-2.5 py-1 rounded-DEFAULT bg-surface-container-high border border-outline text-secondary font-label text-label-sm hover:border-secondary"
                           >
-                            {m.status === 'live' ? 'Complete' : 'Set Live'}
+                            Complete
                           </button>
                         )}
                         <button
@@ -425,12 +434,18 @@ export default function MatchManagement() {
                   <span className="font-label text-label-md text-on-surface">Status</span>
                   <select
                     value={form.status}
+                    disabled={editingId && form.status === 'live'}
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary disabled:opacity-70"
                   >
-                    <option value="upcoming">Upcoming</option>
-                    <option value="live">Live</option>
-                    <option value="completed">Completed</option>
+                    {editingId && form.status === 'live' ? (
+                      <option value="live">Live (managed by simulator)</option>
+                    ) : (
+                      <>
+                        <option value="upcoming">Upcoming (auto-starts at scheduled time)</option>
+                        <option value="completed">Completed</option>
+                      </>
+                    )}
                   </select>
                 </label>
               </div>

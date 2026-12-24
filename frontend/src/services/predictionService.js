@@ -14,6 +14,14 @@ export async function fetchMyPredictions(matchId) {
   return data.predictions || [];
 }
 
+export async function fetchPredictionsWithWindow(matchId) {
+  const { data } = await api.get(`/api/matches/${encodeURIComponent(matchId)}/predictions`);
+  return {
+    predictions: data.predictions || [],
+    predictionWindow: data.predictionWindow || null,
+  };
+}
+
 export async function fetchLeaderboard(matchId = 'demo') {
   const { data } = await api.get(`/api/matches/${encodeURIComponent(matchId)}/leaderboard`);
   return data.leaderboard || [];

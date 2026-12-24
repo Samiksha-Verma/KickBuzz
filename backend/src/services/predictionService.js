@@ -10,10 +10,64 @@ const {
 } = require('../utils/cricket');
 
 /**
- * Submit a prediction for an upcoming over.
+ * Compute the single next eligible over window for a match.
+ * Rules:
+ *  - If current over has NOT started yet (0 legal balls and no Wide/No-Ball in it),
+ *    currentOver is OPEN and all later overs are UPCOMING.
+ *  - As soon as ANY ball (legal, Wide, or No-Ball) is bowled in currentOver,
+ *    currentOver is LOCKED, ONLY currentOver + 1 is OPEN, and later overs are UPCOMING.
+ *  - Completed matches or innings with no remaining overs have nextEligibleOver: null.
+ */
+async function getPredictionWindow(matchOrId) {
+  const match =
+    typeof matchOrId === 'string' ? await Match.findById(matchOrId).lean() : matchOrId;
+  if (!match) {
+    return null;
+  }
+
+  const maxOvers = match.maxOvers || 20;
+  const currentInnings = match.currentInnings || 1;
+  const currentOver = getCurrentOverIndex(match.legalBalls);
+  const matchId = match._id || match.id;
+
+  if (match.status === 'completed' || currentOver >= maxOvers) {
+    return {
+      currentInnings,
+      currentOver,
+      currentOverStarted: true,
+      nextEligibleOver: null,
+      maxOvers,
+      matchStatus: match.status,
+    };
+  }
+
+  const hasBallInCurrentOver = await Ball.exists({
+    matchId,
+    innings: currentInnings,
+    over: currentOver,
+  });
+  const currentOverStarted =
+    Boolean(hasBallInCurrentOver) || (match.legalBalls || 0) > currentOver * 6;
+
+  const candidate = currentOverStarted ? currentOver + 1 : currentOver;
+  const nextEligibleOver = candidate < maxOvers ? candidate : null;
+
+  return {
+    currentInnings,
+    currentOver,
+    currentOverStarted,
+    nextEligibleOver,
+    maxOvers,
+    matchStatus: match.status,
+  };
+}
+
+/**
+ * Submit a prediction for the SINGLE next eligible upcoming over.
  * Enforces:
  *  - Exact bucket enum: '0-5', '6-10', '11+'
- *  - Server-authoritative lock once the target over has started
+ *  - Server-authoritative lock once the target over has started (including Wide/No-Ball)
+ *  - Advance predictions for future overs beyond the next eligible over are rejected (409)
  *  - Unique (matchId, userId, innings, over) via MongoDB unique index
  */
 async function submitPrediction({ matchId, userId, innings, over, bucket }) {
@@ -42,29 +96,30 @@ async function submitPrediction({ matchId, userId, innings, over, bucket }) {
     throw new HttpError(400, `over must be less than ${match.maxOvers || 20}`);
   }
 
-  // Server-authoritative prediction lock check:
-  // If we're already past that innings, or if we're in that innings and the over has started
+  // Server-authoritative prediction window check:
   if (cleanInnings < match.currentInnings) {
     throw new HttpError(409, `Innings ${cleanInnings} has already concluded`);
   }
-  if (cleanInnings === match.currentInnings) {
-    const currentOver = getCurrentOverIndex(match.legalBalls);
-    if (cleanOver < currentOver) {
-      throw new HttpError(409, `Over ${cleanOver} has already completed`);
-    }
-    // Check if ANY ball (including illegal wide/no-ball) has been bowled in target over
-    const existingBall = await Ball.exists({
-      matchId,
-      innings: cleanInnings,
-      over: cleanOver,
-    });
-    if (existingBall) {
-      throw new HttpError(409, `Prediction locked: over ${cleanOver} has already started`);
-    }
-    // Also lock if legalBalls already reached over start while simulator is actively starting it
-    if (cleanOver === currentOver && match.legalBalls > cleanOver * 6) {
-      throw new HttpError(409, `Prediction locked: over ${cleanOver} has already started`);
-    }
+  if (cleanInnings > match.currentInnings) {
+    throw new HttpError(409, `Predictions for Innings ${cleanInnings} open once that innings begins`);
+  }
+
+  const win = await getPredictionWindow(match);
+  if (win.nextEligibleOver === null) {
+    throw new HttpError(409, 'No upcoming overs remain for predictions in this innings');
+  }
+
+  if (cleanOver < win.currentOver) {
+    throw new HttpError(409, `Over ${cleanOver} has already completed`);
+  }
+  if (cleanOver === win.currentOver && win.currentOverStarted) {
+    throw new HttpError(409, `Prediction locked: over ${cleanOver} has already started`);
+  }
+  if (cleanOver > win.nextEligibleOver) {
+    throw new HttpError(
+      409,
+      `Only the next eligible over (Over ${win.nextEligibleOver + 1}) is open for predictions. Future overs cannot be predicted in advance.`
+    );
   }
 
   try {
@@ -165,6 +220,7 @@ async function getUserPredictions(matchId, userId) {
 }
 
 module.exports = {
+  getPredictionWindow,
   submitPrediction,
   lockPredictionsForOver,
   settleOver,

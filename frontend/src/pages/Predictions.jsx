@@ -6,7 +6,7 @@ import { useMatchContext } from '../context/MatchContext';
 import { fetchMatch } from '../services/matchService';
 import {
   submitPrediction,
-  fetchMyPredictions,
+  fetchPredictionsWithWindow,
   fetchLeaderboard,
 } from '../services/predictionService';
 import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
@@ -47,27 +47,24 @@ export default function Predictions() {
 
   const [match, setMatch] = useState(null);
   const [predictions, setPredictions] = useState([]);
+  const [predictionWindow, setPredictionWindow] = useState(null);
   const [leaderboard, setLeaderboard] = useState([]);
   const [selectedBucket, setSelectedBucket] = useState('6-10');
-  const [targetOver, setTargetOver] = useState(1);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState(null); // { type: 'success'|'error', text }
 
   const refreshData = useCallback(async () => {
     try {
-      const [m, preds, board] = await Promise.all([
+      const [m, predRes, board] = await Promise.all([
         fetchMatch(matchId),
-        fetchMyPredictions(matchId),
+        fetchPredictionsWithWindow(matchId),
         fetchLeaderboard(matchId),
       ]);
       setMatch(m);
-      setPredictions(preds);
+      setPredictions(predRes.predictions);
+      setPredictionWindow(predRes.predictionWindow);
       setLeaderboard(board);
-      const nextUpcomingOver = Math.floor((m.legalBalls || 0) / 6) + 1;
-      setTargetOver((prev) =>
-        prev < nextUpcomingOver ? Math.min(nextUpcomingOver, (m.maxOvers || 20) - 1) : prev
-      );
     } catch (err) {
       setFeedback({ type: 'error', text: err.message || 'Failed to load predictions.' });
     } finally {
@@ -81,7 +78,16 @@ export default function Predictions() {
 
   useMatchWebSocket(matchId, {
     onMatchState: (snapshot) => {
-      if (snapshot) setMatch(snapshot);
+      if (snapshot) {
+        setMatch(snapshot);
+        // Refresh server-authoritative predictionWindow (handles opening Wide/No-Ball locks too)
+        fetchPredictionsWithWindow(matchId)
+          .then((res) => {
+            setPredictions(res.predictions);
+            setPredictionWindow(res.predictionWindow);
+          })
+          .catch(() => {});
+      }
     },
     onLeaderboardUpdated: () => {
       refreshData();
@@ -89,30 +95,54 @@ export default function Predictions() {
     enabled: !loading,
   });
 
-  const currentInnings = match?.currentInnings || 1;
-  const currentOverIndex = Math.floor((match?.legalBalls || 0) / 6);
-  const existingForTarget = predictions.find(
-    (p) => p.innings === currentInnings && p.over === targetOver
-  );
+  const currentInnings = predictionWindow?.currentInnings ?? match?.currentInnings ?? 1;
+  const maxOvers = predictionWindow?.maxOvers ?? match?.maxOvers ?? 20;
+  const currentOverIndex =
+    predictionWindow?.currentOver ?? Math.floor((match?.legalBalls || 0) / 6);
+  const currentOverStarted =
+    predictionWindow?.currentOverStarted ??
+    (match ? (match.legalBalls || 0) > currentOverIndex * 6 : false);
+  const nextEligibleOver =
+    predictionWindow && 'nextEligibleOver' in predictionWindow
+      ? predictionWindow.nextEligibleOver
+      : match && match.status !== 'completed'
+      ? (() => {
+          const candidate = currentOverStarted ? currentOverIndex + 1 : currentOverIndex;
+          return candidate < maxOvers ? candidate : null;
+        })()
+      : null;
+
+  const targetOver = nextEligibleOver !== null ? nextEligibleOver : Math.min(currentOverIndex, maxOvers - 1);
+  const existingForTarget =
+    nextEligibleOver !== null
+      ? predictions.find((p) => p.innings === currentInnings && p.over === nextEligibleOver)
+      : null;
   const isOverLocked =
-    !match ||
-    match.status === 'completed' ||
-    targetOver < currentOverIndex ||
-    (targetOver === currentOverIndex && (match.legalBalls || 0) > currentOverIndex * 6);
+    !match || match.status === 'completed' || nextEligibleOver === null;
+
+  const overWindowStrip = Array.from({ length: 4 }, (_, i) => {
+    const ov = currentOverIndex + i;
+    if (ov >= maxOvers) return null;
+    let state = 'UPCOMING';
+    if (match?.status === 'completed') state = 'LOCKED';
+    else if (ov === currentOverIndex && currentOverStarted) state = 'LOCKED';
+    else if (nextEligibleOver !== null && ov === nextEligibleOver) state = 'OPEN';
+    return { ov, state };
+  }).filter(Boolean);
 
   const handleSubmit = async () => {
-    if (!match) return;
+    if (!match || nextEligibleOver === null) return;
     setFeedback(null);
     setSubmitting(true);
     try {
       await submitPrediction(matchId, {
         innings: currentInnings,
-        over: targetOver,
+        over: nextEligibleOver,
         bucket: selectedBucket,
       });
       setFeedback({
         type: 'success',
-        text: `Prediction locked for Innings ${currentInnings}, Over ${targetOver + 1} (${formatBucketLabel(selectedBucket)}).`,
+        text: `Prediction locked for Innings ${currentInnings}, Over ${nextEligibleOver + 1} (${formatBucketLabel(selectedBucket)}).`,
       });
       await refreshData();
     } catch (err) {
@@ -120,6 +150,7 @@ export default function Predictions() {
         type: 'error',
         text: err.message || 'Could not submit prediction.',
       });
+      await refreshData();
     } finally {
       setSubmitting(false);
     }
@@ -262,27 +293,22 @@ export default function Predictions() {
             </p>
           </div>
 
-          <div className="flex items-center gap-gutter-sm bg-surface-container-high border border-outline-variant rounded-DEFAULT px-gutter-md py-gutter-sm shrink-0">
-            <IconClock className="w-4 h-4 text-secondary shrink-0" />
-            <div className="flex flex-col">
-              <span className="font-label text-label-sm text-on-surface-variant">TARGET OVER</span>
-              <select
-                value={targetOver}
-                onChange={(e) => setTargetOver(Number(e.target.value))}
-                className="bg-transparent border-0 p-0 font-mono text-mono-md text-secondary focus:ring-0"
+          <div className="flex flex-wrap items-center gap-gutter-sm shrink-0">
+            {overWindowStrip.map((item) => (
+              <div
+                key={item.ov}
+                className={`px-3 py-1.5 rounded-DEFAULT border flex flex-col items-center min-w-[76px] ${
+                  item.state === 'OPEN'
+                    ? 'bg-primary-container/30 border-primary text-primary'
+                    : item.state === 'LOCKED'
+                    ? 'bg-secondary-container/40 border-secondary/50 text-secondary'
+                    : 'bg-surface-container-high border-outline-variant text-on-surface-variant'
+                }`}
               >
-                {Array.from({ length: Math.max(1, (match?.maxOvers || 20) - currentOverIndex) }).map(
-                  (_, i) => {
-                    const ov = currentOverIndex + i;
-                    return (
-                      <option key={ov} value={ov} className="bg-surface-container-high text-on-surface">
-                        Over {ov + 1} (idx {ov})
-                      </option>
-                    );
-                  }
-                )}
-              </select>
-            </div>
+                <span className="font-mono text-mono-sm tabular-nums">Over {item.ov + 1}</span>
+                <span className="font-label text-[10px] tracking-wide">{item.state}</span>
+              </div>
+            ))}
           </div>
         </div>
 

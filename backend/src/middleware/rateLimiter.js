@@ -33,6 +33,16 @@ class SlidingWindowRateLimiter {
 
     timestamps.push(now);
     this.buckets.set(key, timestamps);
+
+    // Opportunistically prune expired inactive buckets to keep memory bounded
+    if (this.buckets.size > 1000) {
+      for (const [bKey, list] of this.buckets.entries()) {
+        if (list.length === 0 || list[list.length - 1] <= cutoff) {
+          this.buckets.delete(bKey);
+        }
+      }
+    }
+
     return {
       allowed: true,
       remaining: Math.max(0, this.limit - timestamps.length),
@@ -49,7 +59,8 @@ class SlidingWindowRateLimiter {
 const chatRateLimiter = new SlidingWindowRateLimiter(DEFAULT_LIMIT, DEFAULT_WINDOW_MS);
 
 function enforceChatRateLimit(req, res, next) {
-  const key = req.user ? `user:${req.user.id}` : `ip:${req.ip}`;
+  const userId = req.user ? String(req.user.id || req.user._id || '') : '';
+  const key = userId ? `user:${userId}` : `ip:${req.ip}`;
   const result = chatRateLimiter.consume(key);
   if (!result.allowed) {
     const retryAfterSec = Math.ceil(result.retryAfterMs / 1000);
@@ -57,6 +68,7 @@ function enforceChatRateLimit(req, res, next) {
     return res.status(429).json({
       error: `Rate limit exceeded. Maximum 5 messages per 10 seconds. Try again in ${retryAfterSec}s.`,
       retryAfterMs: result.retryAfterMs,
+      retryAfterSec,
     });
   }
   return next();

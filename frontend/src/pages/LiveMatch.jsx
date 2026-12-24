@@ -10,6 +10,38 @@ import {
   getBallBadgeClass,
   groupBallsByOver,
 } from '../utils/cricket';
+import { IconCalendar, IconClock } from '../components/common/Icons';
+
+function formatScheduledDateTime(iso) {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+
+  const dateText = date.toLocaleDateString(undefined, {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timeText = date.toLocaleTimeString(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+  const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  let tzAbbr = '';
+  if (tzName === 'Asia/Kolkata' || tzName === 'Asia/Calcutta') {
+    tzAbbr = 'IST';
+  } else {
+    const parts = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date);
+    tzAbbr = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+  }
+
+  return {
+    dateText,
+    timeText: tzAbbr ? `${timeText} ${tzAbbr}` : timeText,
+  };
+}
 
 export default function LiveMatch() {
   const { id: paramId } = useParams();
@@ -147,6 +179,9 @@ export default function LiveMatch() {
   const battingTeam = match?.battingTeam === 'teamB' ? match?.teamB : match?.teamA;
   const bowlingTeam = match?.battingTeam === 'teamB' ? match?.teamA : match?.teamB;
 
+  const isUpcoming = match?.status === 'upcoming';
+  const scheduleInfo = isUpcoming ? formatScheduledDateTime(match?.scheduledAt) : null;
+
   const wsBadgeColor =
     wsStatus === 'connected'
       ? 'text-primary'
@@ -180,9 +215,23 @@ export default function LiveMatch() {
               <div className="flex flex-wrap items-center gap-gutter-sm">
                 <span
                   role="status"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm whitespace-nowrap shrink-0"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-label text-label-sm whitespace-nowrap shrink-0 ${
+                    isUpcoming
+                      ? 'bg-secondary-container text-on-secondary-container'
+                      : match.status === 'completed'
+                      ? 'bg-surface-container-high border border-outline text-on-surface-variant'
+                      : 'bg-primary-container text-on-primary-container'
+                  }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      isUpcoming
+                        ? 'bg-secondary'
+                        : match.status === 'completed'
+                        ? 'bg-on-surface-variant'
+                        : 'bg-primary'
+                    }`}
+                  />
                   <span>{match.status.toUpperCase()}</span>
                 </span>
                 <h1 className="font-headline text-headline-md text-on-surface">
@@ -193,16 +242,18 @@ export default function LiveMatch() {
                 </span>
               </div>
               <div className="flex items-center gap-gutter-sm">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-mono text-mono-sm text-on-surface-variant tabular-nums">
-                  {match.target ? (
-                    <>
-                      Target {match.target} · RRR{' '}
-                      <strong className="text-secondary">{match.requiredRunRate || '—'}</strong>
-                    </>
-                  ) : (
-                    <>Seq #{Math.max(match.lastSeq || 0, lastSeq)}</>
-                  )}
-                </span>
+                {!isUpcoming && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-mono text-mono-sm text-on-surface-variant tabular-nums">
+                    {match.target ? (
+                      <>
+                        Target {match.target} · RRR{' '}
+                        <strong className="text-secondary">{match.requiredRunRate || '—'}</strong>
+                      </>
+                    ) : (
+                      <>Seq #{Math.max(match.lastSeq || 0, lastSeq)}</>
+                    )}
+                  </span>
+                )}
                 <Link
                   to="/predictions"
                   className="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm hover:opacity-90"
@@ -211,6 +262,25 @@ export default function LiveMatch() {
                 </Link>
               </div>
             </div>
+
+            {isUpcoming && scheduleInfo && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm bg-secondary-container/25 border border-secondary/40 rounded-DEFAULT px-gutter-md py-gutter-sm">
+                <div className="flex flex-wrap items-center gap-gutter-md">
+                  <span className="inline-flex items-center gap-2 font-label text-label-md text-on-surface">
+                    <IconCalendar className="w-4 h-4 text-secondary shrink-0" />
+                    <span>{scheduleInfo.dateText}</span>
+                  </span>
+                  <span className="hidden sm:inline-block h-4 w-px bg-outline-variant" />
+                  <span className="inline-flex items-center gap-2 font-mono text-mono-sm text-secondary tabular-nums">
+                    <IconClock className="w-4 h-4 text-secondary shrink-0" />
+                    <span>{scheduleInfo.timeText}</span>
+                  </span>
+                </div>
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  Scheduled Start Time
+                </span>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-center">
               {/* Batting Team */}

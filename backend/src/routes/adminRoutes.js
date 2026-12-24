@@ -119,6 +119,10 @@ router.post('/matches', async (req, res, next) => {
     const parsedSchedule = scheduledAt ? new Date(scheduledAt) : new Date();
     const safeSchedule = Number.isNaN(parsedSchedule.getTime()) ? new Date() : parsedSchedule;
 
+    // Never allow manual creation of a 'live' match — matches become LIVE only when
+    // the scheduler or simulator actually starts them at or after scheduledAt.
+    const initialStatus = status === 'completed' ? 'completed' : 'upcoming';
+
     const match = await Match.create({
       _id: cleanId,
       name: `${teamAName.trim()} vs ${teamBName.trim()}`,
@@ -128,7 +132,7 @@ router.post('/matches', async (req, res, next) => {
       autoStart: Boolean(autoStart),
       autoResetOnComplete: Boolean(autoResetOnComplete),
       maxOvers: Number(maxOvers) || defaultOvers,
-      status: ['upcoming', 'live', 'completed'].includes(status) ? status : 'upcoming',
+      status: initialStatus,
       teamA: { name: teamAName.trim(), shortName: shortA, score: 0, wickets: 0, legalBalls: 0 },
       teamB: { name: teamBName.trim(), shortName: shortB, score: 0, wickets: 0, legalBalls: 0 },
       currentInnings: 1,
@@ -198,6 +202,12 @@ router.patch('/matches/:id', async (req, res, next) => {
       match.autoResetOnComplete = autoResetOnComplete;
     }
     if (status && ['upcoming', 'live', 'completed'].includes(status)) {
+      if (status === 'live' && match.status !== 'live') {
+        throw new HttpError(
+          400,
+          'Manual Set Live is disabled. Matches become LIVE automatically when their scheduled time arrives or the simulator starts them.'
+        );
+      }
       if (status !== 'live') {
         // Always serialize stop behind any pending start/reset before saving final status
         await simulatorService.stop(match._id);

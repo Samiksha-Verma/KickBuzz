@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { NavLink, Link, useNavigate } from 'react-router-dom';
+import { NavLink, Link, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { useMatchContext } from '../context/MatchContext';
 import { fetchLeaderboard } from '../services/predictionService';
@@ -22,6 +22,9 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
   const { user, isAdmin, logout } = useAuth();
   const { matches, activeMatchId, liveMatches, setSelectedMatchId } = useMatchContext();
   const navigate = useNavigate();
+  const location = useLocation();
+  const hideMatchSelector =
+    location.pathname === '/assistant' || location.pathname.startsWith('/assistant/');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userPoints, setUserPoints] = useState(0);
 
@@ -94,7 +97,7 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
         </div>
 
         <div className="flex items-center gap-gutter-sm">
-          {matches.length > 0 && (
+          {!hideMatchSelector && matches.length > 0 && (
             <select
               aria-label="Active match selector"
               value={activeMatchId}

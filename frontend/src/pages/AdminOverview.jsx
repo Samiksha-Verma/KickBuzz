@@ -144,16 +144,26 @@ export default function AdminOverview() {
                     {m.score}/{m.wickets} ({formatOvers(m.legalBalls)} ov)
                   </td>
                   <td className="px-gutter-md py-3">
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap ${
-                        m.status === 'live'
-                          ? 'bg-primary-container text-on-primary-container'
-                          : 'bg-surface-container-high border border-outline text-on-surface-variant'
-                      }`}
-                    >
-                      {m.status === 'live' && <span className="w-1.5 h-1.5 rounded-full bg-primary" />}
-                      <span>{m.status.toUpperCase()}</span>
-                    </span>
+                    {(() => {
+                      const isPaused = m.status === 'live' && m.simulatorStatus === 'paused';
+                      const label = isPaused ? 'PAUSED' : m.status.toUpperCase();
+                      return (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-label text-label-sm whitespace-nowrap ${
+                            isPaused
+                              ? 'bg-secondary-container text-on-secondary-container'
+                              : m.status === 'live'
+                              ? 'bg-primary-container text-on-primary-container'
+                              : 'bg-surface-container-high border border-outline text-on-surface-variant'
+                          }`}
+                        >
+                          {m.status === 'live' && !isPaused && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                          )}
+                          <span>{label}</span>
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-gutter-md py-3 text-right">
                     <div className="inline-flex items-center gap-2">

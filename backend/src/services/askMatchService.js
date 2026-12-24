@@ -24,7 +24,7 @@ function detectLanguage(text) {
   const s = String(text || '');
   if (/[\u0900-\u097F]/.test(s)) return 'hindi';
   const hinglishPattern =
-    /\b(hai|hain|tha|thi|ka|ki|ke|kya|kitna|kitne|kitni|batao|btao|bata|kaun|kis|kisko|ne|sabse|zyada|jyada|jyada|mein|dono|abhi|aur|gire|gira|bane|bana|jeeta|jeet|jeeti|haar|haara|kaisa|kaisi|kaise|wala|wali|nahi|nhi|mera|meri|mere|karo|kripya|acha|accha|bahut|shukriya|dhanyavad|namaste|khel|run\s+bane|over\s+mein)\b/i;
+    /\b(hai|hain|haia|tha|thi|ka|ki|ke|kya|kitna|kitne|kitni|batao|btao|bata|batana|dikhao|kaun|kaunse|kon|koun|konsa|konse|kis|kisko|ne|sabse|zyada|jyada|mein|dono|abhi|aur|gire|gira|bane|bana|jeeta|jeet|jeeti|haar|haara|kaisa|kaisi|kaise|wala|wali|wale|nahi|nhi|mera|meri|mere|karo|kripya|acha|accha|bahut|shukriya|dhanyavad|namaste|khel|aaj|kab|hoga|honge|hogi|chal|rahe|raha|dusre|dusra|doosre|doosra|baki|baaki|agla|agle|aane|shuru|khatam|run\s+bane|over\s+mein)\b/i;
   if (hinglishPattern.test(s)) return 'hinglish';
   return 'english';
 }
@@ -50,7 +50,7 @@ function detectGreetingType(text) {
   if (/(thank\s*you|thanks|thx|ty|shukriya|dhanyavad|धन्यवाद|शुक्रिया)/i.test(q)) {
     return 'thanks';
   }
-  if (/(who\s+are\s+you|what\s+are\s+you|what\s+is\s+your\s+name|your\s+name|tum\s+kaun\s+ho|aap\s+kaun\s+ho|kaun\s+ho|आप\s+कौन\s+हैं)/i.test(q)) {
+  if (/(who\s+are\s+you|what\s+are\s+you|what\s+is\s+your\s+name|your\s+name|tum\s+kaun\s+ho|aap\s+kaun\s+ho|kaun\s+ho|आप\s+कौन\s+हैं|तुम\s+कौन\s+हो)/i.test(q)) {
     return 'who_are_you';
   }
   if (/^(bye+|goodbye|see\s+you|alvida|ok|okay|nice|cool|great|awesome|got\s+it|thik\s+hai|theek\s+hai)$/i.test(q)) {
@@ -168,11 +168,72 @@ function resolveMatchesFromQuery(question, allMatches) {
 }
 
 function asksAboutMultipleMatches(q) {
-  return /\b(both|dono|all\s+live|all\s+matches|sabhi\s+live|sabhi\s+match|saare\s+match|sare\s+match|compare)\b|दोनों|सभी\s+लाइव/i.test(q);
+  return /\b(both|dono|all\s+live|all\s+matches|sabhi\s+live|sabhi\s+match(?:es)?|saare\s+match(?:es)?|sare\s+match(?:es)?|compare|(?:kaun|kon|koun)\s*[-–]?\s*(?:kaun|kon|koun)?\s*se\s+match(?:es)?|kaunse\s+match(?:es)?|konse\s+match(?:es)?|which\s+match(?:es)?|what\s+match(?:es)?|currently\s+live|live\s+match(?:es)?|match(?:es)?\s+live|kitne\s+match(?:es)?|kitne\s+live|list\s+(of\s+)?(all\s+|live\s+)?match(?:es)?|ongoing\s+match(?:es)?|running\s+match(?:es)?|abhi\s+live)\b|दोनों|सभी\s+लाइव|कौन\s*से\s*मैच/i.test(
+    q
+  );
+}
+
+function asksTodayMatches(q) {
+  return /\b(aaj|today|today's|todays)\b/i.test(q) && /\b(match(?:es)?|game|schedule|playing|hai|hain|honge)\b/i.test(q);
+}
+
+function asksGeneralCricketKnowledge(q) {
+  if (/\b(stored|live|upcoming|completed|current|abhi|score|vs|versus|highest|most\s+runs|top\s+scorer|best\s+bowler|previous|last\s+over|last\s+ball|match\s+result)\b/i.test(q)) {
+    return false;
+  }
+  return /\b(what\s+is\s+(an?\s+)?(lbw|powerplay|drs|free\s+hit|yorker|bouncer|dls|duckworth|maiden|super\s+over|hat\s*trick|follow\s*on|no\s+ball|wide\s+ball|leg\s+bye|bye|strike\s+rate|economy\s+rate|crease|off\s*side|leg\s*side|silly\s+point|yorker|googly|doosra)|how\s+many\s+balls\s+in\s+an\s+over|how\s+many\s+overs\s+in\s+(t20|odi)|cricket\s+rules|rules\s+of\s+cricket|explain\s+(lbw|powerplay|drs|dls|super\s+over)|meaning\s+of\s+(lbw|drs|dls))\b/i.test(
+    q
+  );
+}
+
+function getGeneralCricketFallback(q, lang) {
+  const s = q.toLowerCase();
+  if (/\blbw\b/.test(s)) {
+    return lang === 'hinglish'
+      ? 'LBW (Leg Before Wicket) tab hota hai jab ball bina bat lage batter ke pad/body par lage aur umpire ke hisaab se stumps ko hit karti.'
+      : 'LBW (Leg Before Wicket) occurs when the ball strikes the batter’s body (usually pad) without hitting the bat and would have gone on to hit the stumps.';
+  }
+  if (/powerplay/.test(s)) {
+    return 'Powerplay overs limit how many fielders can stand outside the 30-yard circle (e.g., 2 in T20 first 6 overs), encouraging attacking batting.';
+  }
+  if (/how\s+many\s+balls\s+in\s+an\s+over/.test(s)) {
+    return 'A standard cricket over consists of 6 legal deliveries (wides and no-balls do not count toward the 6 legal balls).';
+  }
+  if (/free\s+hit/.test(s)) {
+    return 'A free hit follows a no-ball in limited-overs cricket: the batter cannot be dismissed off it except by a run out (or obstructing the field / hit twice).';
+  }
+  if (/\bdrs\b/.test(s)) {
+    return 'DRS (Decision Review System) lets teams challenge an on-field umpire’s decision using ball-tracking, UltraEdge, and video replay.';
+  }
+  if (/\byorker\b/.test(s)) {
+    return 'A yorker is a delivery pitched right at or near the batter’s feet/popping crease, making it hard to hit.';
+  }
+  if (/super\s+over/.test(s)) {
+    return 'A Super Over is a one-over (6 legal balls, 2 wickets max) tie-breaker played when a limited-overs match finishes tied.';
+  }
+  return 'I can explain cricket rules (like LBW, Powerplay, Free Hit, DRS, Super Over) and check live, upcoming, and completed matches from MongoDB.';
+}
+
+function asksOtherMatch(q) {
+  return /\b(dusre|dusra|doosre|doosra|other\s+(live\s+)?match|another\s+(live\s+)?match|other\s+live|second\s+live|baki\s+match|baaki\s+match|next\s+live\s+match|dusri\s+match|दूसरे\s+मैच|दूसरा\s+मैच)\b/i.test(
+    q
+  );
+}
+
+function asksUpcomingMatches(q) {
+  return /\b(upcoming|scheduled|schedule|aane\s+wal[ae]|future\s+match|next\s+match|kab\s+(start|shuru)|start\s+time|starting\s+time|when\s+does.*start|when\s+is.*scheduled)\b|आगामी|कब\s+शुरू/i.test(
+    q
+  );
+}
+
+function asksCompletedMatches(q) {
+  return /\b(completed\s+match|finished\s+match|previous\s+completed|last\s+completed|pichl[ae]\s+match|pichle\s+completed|khatam\s+hua|pura\s+hua)\b|पिछला\s+मैच|पिछले\s+मैच|पूरे\s+हुए/i.test(
+    q
+  );
 }
 
 function asksHistoricalQuestion(q) {
-  return /(highest\s+(team\s+)?(score|total)|highest\s+individual|most\s+runs|top\s+run\s+scorer\s+(ever|overall|across|among|in\s+all)|best\s+(bowling\s+)?figures\s+(ever|overall|across|among|in\s+all)|previous\s+completed|last\s+completed|previous\s+match|last\s+match|all\s+stored|stored\s+matches|among\s+all|across\s+all|overall|history|historical|record|records|sabse\s+zyada|sabse\s+jyada|kis\s+team\s+ka\s+highest|kis\s+player\s+ne\s+sabse|pichla\s+match|pichle\s+match|stored\s+scorecard|all\s+completed|सबसे\s*ज़्यादा|सबसे\s*ज्यादा|उच्चतम|पिछला\s+मैच|पिछले\s+मैच|रिकॉर्ड|सभी\s+मैच)/i.test(
+  return /(highest\s+(team\s+)?(score|total)|highest\s+individual|most\s+runs|top\s+run\s+scorer|top\s+scorer|best\s+(bowling\s+)?figures|best\s+bowler|previous\s+completed|last\s+completed|previous\s+match|last\s+match|all\s+stored|stored\s+matches|among\s+all|across\s+all|overall|history|historical|record|records|sabse\s+zyada|sabse\s+jyada|kis\s+team\s+ka\s+highest|kis\s+player\s+ne\s+sabse|kis\s+match\s+mein\s+sabse|pichla\s+match|pichle\s+match|stored\s+scorecard|all\s+completed|सबसे\s*ज़्यादा|सबसे\s*ज्यादा|उच्चतम|पिछला\s+मैच|पिछले\s+मैच|रिकॉर्ड|सभी\s+मैच)/i.test(
     q
   );
 }
@@ -305,6 +366,19 @@ async function buildVerifiedContext(matchId) {
     format: match.format,
     venue: match.venue,
     status: match.status,
+    scheduledAt: match.scheduledAt || null,
+    scheduledAtIST: match.scheduledAt
+      ? new Date(match.scheduledAt).toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        }) + ' IST'
+      : null,
     resultText: match.resultText,
     currentInnings,
     battingTeam: battingTeam?.name,
@@ -321,6 +395,7 @@ async function buildVerifiedContext(matchId) {
     requiredRuns,
     remainingBalls,
     requiredRunRate,
+    currentPlayers: match.currentPlayers || null,
     totalBallsStored: balls.length,
     lastSeq: match.lastSeq,
     extras: activeInn.extras,
@@ -378,6 +453,19 @@ async function buildHistoricalContext(allMatches) {
     name: m.name,
     format: m.format,
     status: m.status,
+    scheduledAt: m.scheduledAt || null,
+    scheduledAtIST: m.scheduledAt
+      ? new Date(m.scheduledAt).toLocaleString('en-IN', {
+          timeZone: 'Asia/Kolkata',
+          weekday: 'short',
+          day: 'numeric',
+          month: 'short',
+          year: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: true,
+        }) + ' IST'
+      : null,
     resultText: m.resultText,
     updatedAt: m.updatedAt,
     teamA: {
@@ -500,10 +588,14 @@ async function buildHistoricalContext(allMatches) {
 
   const lastCompletedMatch = completedMatches[0] || null;
   const liveMatches = summaries.filter((s) => s.status === 'live');
+  const upcomingMatches = summaries
+    .filter((s) => s.status === 'upcoming')
+    .sort((a, b) => new Date(a.scheduledAt || 0) - new Date(b.scheduledAt || 0));
 
   return {
     totalStoredMatches: allMatches.length,
     liveMatchesCount: liveMatches.length,
+    upcomingMatchesCount: upcomingMatches.length,
     completedMatchesCount: completedMatches.length,
     highestTeamScore,
     highestMatchTotal: highestMatchTotal
@@ -520,6 +612,7 @@ async function buildHistoricalContext(allMatches) {
     bestBowlingFigures,
     lastCompletedMatch,
     liveMatches,
+    upcomingMatches,
     completedMatches,
   };
 }
@@ -530,10 +623,12 @@ async function buildHistoricalContext(allMatches) {
 function answerHistoricalFallback(question, hist, lang) {
   const q = question.toLowerCase();
 
-  if (/(highest\s+(team\s+)?(score|total)|kis\s+team\s+ka\s+highest|highest\s+total|सबसे\s*ज़्यादा.*स्कोर|सबसे\s*ज्यादा.*स्कोर|उच्चतम.*स्कोर)/.test(q)) {
-    if (/(match\s+total|combined)/.test(q) && hist.highestMatchTotal) {
+  if (/(highest\s+(team\s+)?(score|total)|kis\s+team\s+ka\s+(highest|sabse\s+zyada)|kis\s+match\s+mein\s+sabse\s+(zyada|jyada)|sabse\s+(zyada|jyada)\s+(team\s+)?(score|total|runs?\s+bane)|highest\s+total|सबसे\s*ज़्यादा.*स्कोर|सबसे\s*ज्यादा.*स्कोर|उच्चतम.*स्कोर)/.test(q)) {
+    if (/(match\s+total|combined|kis\s+match\s+mein)/.test(q) && hist.highestMatchTotal) {
       const hm = hist.highestMatchTotal;
-      return `The highest combined match total among stored matches is ${hm.combinedRuns} runs in ${hm.matchName} (${hm.teamA} & ${hm.teamB}).`;
+      return lang === 'hinglish'
+        ? `Sabse zyada combined runs ${hm.matchName} mein bane: ${hm.combinedRuns} runs (${hm.teamA} & ${hm.teamB}).`
+        : `The highest combined match total among stored matches is ${hm.combinedRuns} runs in ${hm.matchName} (${hm.teamA} & ${hm.teamB}).`;
     }
     if (!hist.highestTeamScore) return getUnavailableMsg(lang);
     const h = hist.highestTeamScore;
@@ -546,7 +641,7 @@ function answerHistoricalFallback(question, hist, lang) {
     return `${h.team} has the highest team score among stored matches: ${h.score}/${h.wickets} (${h.overs} ov) in ${h.matchName}.`;
   }
 
-  if (/(highest\s+individual|most\s+runs|sabse\s+zyada\s+run|sabse\s+jyada\s+run|सबसे\s*ज़्यादा\s*रन|सबसे\s*ज्यादा\s*रन)/.test(q)) {
+  if (/(highest\s+individual|most\s+runs|top\s+scorer|sabse\s+zyada\s+run|sabse\s+jyada\s+run|सबसे\s*ज़्यादा\s*रन|सबसे\s*ज्यादा\s*रन)/.test(q)) {
     const p = /(individual|single)/.test(q) ? hist.highestIndividualScore : hist.mostRunsPlayer || hist.highestIndividualScore;
     if (!p) return getUnavailableMsg(lang);
     if (p.totalRuns !== undefined) {
@@ -631,13 +726,38 @@ function answerSingleMatchFallback(question, ctx, lang) {
     return `${b.name} top-scored with ${b.runs}${b.isOut ? '' : '*'} off ${b.balls} balls (${b.fours}x4, ${b.sixes}x6, SR ${b.strikeRate}) in ${ctx.name}.`;
   }
 
+  if (/batting|striker|crease|khel\s+raha/.test(q) && ctx.status === 'live' && ctx.currentPlayers?.striker) {
+    const cp = ctx.currentPlayers;
+    return lang === 'hinglish'
+      ? `${ctx.name} mein abhi ${cp.striker} (striker) aur ${cp.nonStriker || 'partner'} batting kar rahe hain; ${cp.bowler || 'bowler'} bowling kar raha hai.`
+      : `In ${ctx.name}, ${cp.striker} (striker) and ${cp.nonStriker || 'partner'} are currently batting against ${cp.bowler || 'the bowler'}.`;
+  }
+
+  if (/\b(perform|performer|achha|accha|star)\b/.test(q)) {
+    const b = ctx.topBatter || ctx.innings1?.topBatter;
+    const bw = ctx.bestBowler || ctx.innings1?.bestBowler;
+    if (!b && !bw) return getUnavailableMsg(lang);
+    const parts = [];
+    if (b) parts.push(`${b.name} (${b.runs} off ${b.balls} balls)`);
+    if (bw) parts.push(`${bw.name} (${bw.wickets}/${bw.runsConceded})`);
+    return `Top performers in ${ctx.name}: ${parts.join(' and ')}.`;
+  }
+
   if (/best\s+bowler|leading\s+bowler|most\s+wickets|bowling\s+figures/.test(q)) {
     const bw = ctx.bestBowler || ctx.innings1?.bestBowler;
     if (!bw) return getUnavailableMsg(lang);
     return `${bw.name} recorded ${bw.wickets}/${bw.runsConceded} in ${bw.overs} overs (economy ${bw.economy}) in ${ctx.name}.`;
   }
 
-  if (/score|status|summary|result|jeeta|win|batao/.test(q)) {
+  if (/score|status|summary|result|jeeta|win|batao|kab|start|schedule|time/.test(q)) {
+    if (ctx.status === 'upcoming') {
+      const when = ctx.scheduledAtIST || (ctx.scheduledAt ? new Date(ctx.scheduledAt).toLocaleString() : 'TBD');
+      return lang === 'hinglish'
+        ? `${ctx.name} abhi UPCOMING match hai. Scheduled start time: ${when}.`
+        : lang === 'hindi'
+        ? `${ctx.name} अभी आगामी (UPCOMING) मैच है। निर्धारित समय: ${when}।`
+        : `${ctx.name} is an UPCOMING match scheduled to start at ${when}.`;
+    }
     const base = `${ctx.name} (${ctx.status.toUpperCase()}): ${ctx.teamA.name} ${ctx.teamA.score}/${ctx.teamA.wickets} (${ctx.teamA.overs} ov) vs ${ctx.teamB.name} ${ctx.teamB.score}/${ctx.teamB.wickets} (${ctx.teamB.overs} ov).`;
     return ctx.resultText ? `${base} Result: ${ctx.resultText}.` : base;
   }
@@ -752,7 +872,7 @@ async function askMatch(matchId, question, options = {}) {
             ? 'Reply naturally in Hinglish (Hindi written in Roman script).'
             : 'Reply naturally in friendly concise English.';
         answer = await gemini.generateText(
-          `You are Krikbuzz AI, a friendly cricket assistant. Respond briefly (1-2 sentences) to the user's casual message. ${langInstr}\nUser: ${cleanQ}`,
+          `You are Krikbuzz AI (NEVER say Cricbuzz), a friendly cricket assistant. Respond briefly (1-2 sentences) to the user's casual message. ${langInstr}\nUser: ${cleanQ}`,
           { timeoutMs: 5000, temperature: 0.4 }
         );
       } catch {
@@ -780,11 +900,112 @@ async function askMatch(matchId, question, options = {}) {
   let fallbackAnswer = getUnavailableMsg(lang);
 
   const isMultiExplicit = asksAboutMultipleMatches(cleanQ);
+  const isOtherMatch = asksOtherMatch(cleanQ);
+  const isUpcomingQ = asksUpcomingMatches(cleanQ);
+  const isTodayQ = asksTodayMatches(cleanQ);
+  const isCompletedQ = asksCompletedMatches(cleanQ);
   const isHistorical = asksHistoricalQuestion(cleanQ);
+  const isGeneralCricket = asksGeneralCricketKnowledge(cleanQ);
   const queryMatches = resolveMatchesFromQuery(cleanQ, allMatches);
   const isFollowUpQ = asksFollowUp(cleanQ);
 
-  if (isHistorical && queryMatches.length === 0) {
+  if (isGeneralCricket && queryMatches.length === 0) {
+    let answer = getGeneralCricketFallback(cleanQ, lang);
+    if (gemini.isConfigured()) {
+      try {
+        const langInstr =
+          lang === 'hindi'
+            ? 'Reply concisely in Hindi (Devanagari script).'
+            : lang === 'hinglish'
+            ? 'Reply concisely in Hinglish (Hindi in Roman script).'
+            : 'Reply concisely in clear English.';
+        answer = await gemini.generateText(
+          `You are Krikbuzz AI. Answer this general cricket rules/terminology question accurately in 1-3 sentences. Do NOT mention stored match data unless asked. ${langInstr}\nQuestion: ${cleanQ}`,
+          { timeoutMs: 5000, temperature: 0.2 }
+        );
+      } catch {
+        // Keep accurate deterministic cricket explanation
+      }
+    }
+    await saveTurn({ userId, conversationKey: effectiveKey, role: 'user', text: cleanQ, intent: 'general_cricket', language: lang });
+    await saveTurn({ userId, conversationKey: effectiveKey, role: 'assistant', text: answer, intent: 'general_cricket', language: lang });
+    return { answer, intent: 'general_cricket', resolvedMatchIds: [], language: lang };
+  }
+
+  if (isOtherMatch) {
+    // Follow-up referring to "dusre/dusra live match" or "other/another match"
+    const wantsLive = /\blive\b/i.test(cleanQ);
+    const livePool = allMatches.filter((m) => m.status === 'live');
+    const pool = wantsLive ? livePool : livePool.length > 0 ? livePool : allMatches;
+    const others = pool.filter((m) => !prevMatchIds.includes(m._id));
+
+    if (others.length === 1) {
+      intent = 'followup';
+      const ctx = await buildVerifiedContext(others[0]._id);
+      resolvedMatchIds = [ctx.matchId];
+      verifiedPayload = { scope: 'other_match', match: ctx, excludedPreviousMatchIds: prevMatchIds };
+      fallbackAnswer = answerSingleMatchFallback(cleanQ, ctx, lang);
+    } else if (others.length > 1) {
+      intent = 'multi_match';
+      const contexts = await Promise.all(others.map((m) => buildVerifiedContext(m._id)));
+      resolvedMatchIds = contexts.map((c) => c.matchId);
+      verifiedPayload = { scope: 'multi_match_others', matches: contexts, excludedPreviousMatchIds: prevMatchIds };
+      fallbackAnswer =
+        lang === 'hinglish'
+          ? `Multiple other matches available hain — kaunsa chahiye?\n${contexts.map((c) => `- ${c.name} (${c.status.toUpperCase()}): ${c.teamA.name} ${c.teamA.score}/${c.teamA.wickets} vs ${c.teamB.name} ${c.teamB.score}/${c.teamB.wickets}`).join('\n')}`
+          : `There are multiple other matches available — which one do you mean?\n${contexts.map((c) => `- ${c.name} (${c.status.toUpperCase()}): ${c.teamA.name} ${c.teamA.score}/${c.teamA.wickets} vs ${c.teamB.name} ${c.teamB.score}/${c.teamB.wickets}`).join('\n')}`;
+    } else {
+      intent = 'multi_match';
+      verifiedPayload = { scope: 'no_other_live_match', liveMatches: livePool.map((m) => m.name) };
+      fallbackAnswer =
+        lang === 'hinglish'
+          ? 'Abhi koi aur live match chal raha nahi hai.'
+          : lang === 'hindi'
+          ? 'अभी कोई दूसरा लाइव मैच नहीं चल रहा है।'
+          : 'There is no other live match running right now.';
+    }
+  } else if (isUpcomingQ && queryMatches.length === 0) {
+    intent = 'upcoming_matches';
+    const hist = await buildHistoricalContext(allMatches);
+    verifiedPayload = { scope: 'upcoming_matches', upcomingMatches: hist.upcomingMatches };
+    if (hist.upcomingMatches.length === 0) {
+      fallbackAnswer =
+        lang === 'hinglish'
+          ? 'Abhi koi upcoming match scheduled nahi hai.'
+          : lang === 'hindi'
+          ? 'अभी कोई आगामी मैच निर्धारित नहीं है।'
+          : 'There are currently no upcoming matches scheduled in the database.';
+    } else {
+      fallbackAnswer = hist.upcomingMatches
+        .map((m) => `${m.name} (UPCOMING) — Scheduled: ${m.scheduledAtIST || m.scheduledAt || 'TBD'}`)
+        .join('\n');
+    }
+  } else if (isTodayQ && queryMatches.length === 0) {
+    intent = 'today_matches';
+    const hist = await buildHistoricalContext(allMatches);
+    const todayIST = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+    const todaysMatches = allMatches.filter((m) => {
+      if (!m.scheduledAt) return false;
+      const d = new Date(m.scheduledAt).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+      return d === todayIST;
+    });
+    verifiedPayload = { scope: 'today_matches', todayIST, matches: todaysMatches.map((m) => ({ matchId: m._id, name: m.name, status: m.status, scheduledAt: m.scheduledAt })) };
+    if (todaysMatches.length === 0) {
+      const nextUp = hist.upcomingMatches[0];
+      fallbackAnswer = nextUp
+        ? `Aaj (${todayIST}) koi match scheduled nahi hai. Agla upcoming match: ${nextUp.name} — ${nextUp.scheduledAtIST}.`
+        : `No matches are scheduled for today (${todayIST}).`;
+    } else {
+      fallbackAnswer = todaysMatches
+        .map((m) => {
+          const when = m.scheduledAt
+            ? new Date(m.scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true }) + ' IST'
+            : 'TBD';
+          return `${m.name} (${m.status.toUpperCase()})${m.status === 'upcoming' ? ` — ${when}` : `: ${m.teamA.score}/${m.teamA.wickets} vs ${m.teamB.score}/${m.teamB.wickets}`}`;
+        })
+        .join('\n');
+    }
+  } else if ((isHistorical || isCompletedQ) && queryMatches.length === 0) {
     intent = 'historical';
     const hist = await buildHistoricalContext(allMatches);
     verifiedPayload = { scope: 'all_stored_matches', historical: hist };
@@ -792,6 +1013,7 @@ async function askMatch(matchId, question, options = {}) {
   } else if (isMultiExplicit) {
     intent = 'multi_match';
     const liveMatches = allMatches.filter((m) => m.status === 'live');
+    const wantsLiveOnly = /\blive\b|chal\s+rah|ongoing|running|लाइव|चल\s+रहा/i.test(cleanQ);
     let targetList;
     if (queryMatches.length >= 2) {
       // Deduplicate by team pair so empty duplicate demo doesn't show alongside the real played match
@@ -803,18 +1025,31 @@ async function askMatch(matchId, question, options = {}) {
         seenPairs.add(pairKey);
         targetList.push(qm.match);
       }
+    } else if (wantsLiveOnly) {
+      // NEVER substitute completed matches when 0 matches are currently live!
+      targetList = liveMatches;
     } else {
-      targetList = liveMatches.length > 0 ? liveMatches : allMatches.slice(0, 2);
+      targetList = liveMatches.length > 0 ? liveMatches : allMatches.slice(0, 3);
     }
 
     if (targetList.length === 0) {
-      verifiedPayload = { scope: 'multi_match', matches: [] };
-      fallbackAnswer =
-        lang === 'hinglish'
-          ? 'Abhi koi live match chal raha nahi hai.'
-          : lang === 'hindi'
-          ? 'अभी कोई लाइव मैच नहीं चल रहा है।'
-          : 'There are currently no live matches available in the database.';
+      const hist = await buildHistoricalContext(allMatches);
+      const nextUp = hist.upcomingMatches[0];
+      intent = 'live_matches';
+      verifiedPayload = { scope: 'no_live_matches', liveMatches: [], nextUpcomingMatch: nextUp || null };
+      if (lang === 'hindi') {
+        fallbackAnswer = nextUp
+          ? `अभी कोई भी मैच लाइव नहीं है। अगला आगामी मैच: ${nextUp.name} (${nextUp.scheduledAtIST})।`
+          : 'अभी कोई भी मैच लाइव नहीं है।';
+      } else if (lang === 'hinglish') {
+        fallbackAnswer = nextUp
+          ? `Abhi koi bhi match live nahi hai. Agla upcoming match: ${nextUp.name} — ${nextUp.scheduledAtIST}.`
+          : 'Abhi koi bhi match live nahi hai.';
+      } else {
+        fallbackAnswer = nextUp
+          ? `No matches are currently live. Next upcoming match: ${nextUp.name} (${nextUp.scheduledAtIST}).`
+          : 'No matches are currently live.';
+      }
     } else {
       const contexts = await Promise.all(targetList.map((m) => buildVerifiedContext(m._id)));
       resolvedMatchIds = contexts.map((c) => c.matchId);
@@ -869,7 +1104,7 @@ async function askMatch(matchId, question, options = {}) {
     verifiedPayload = { scope: 'followup_single_match', match: ctx };
     fallbackAnswer = answerSingleMatchFallback(cleanQ, ctx, lang);
   } else {
-    // Global context with no match specified & multiple matches exist -> check live or ask which match
+    // Global cross-match context with no match specified
     const liveMatches = allMatches.filter((m) => m.status === 'live');
     if (liveMatches.length === 1) {
       intent = 'single_match';
@@ -877,6 +1112,23 @@ async function askMatch(matchId, question, options = {}) {
       resolvedMatchIds = [ctx.matchId];
       verifiedPayload = { scope: 'single_match', match: ctx };
       fallbackAnswer = answerSingleMatchFallback(cleanQ, ctx, lang);
+    } else if (liveMatches.length > 1) {
+      intent = 'clarification';
+      verifiedPayload = {
+        scope: 'multiple_live_need_clarification',
+        liveMatches: liveMatches.map((m) => ({
+          matchId: m._id,
+          name: m.name,
+          status: m.status,
+          score: `${m.teamA.shortName} ${m.teamA.score}/${m.teamA.wickets} vs ${m.teamB.shortName} ${m.teamB.score}/${m.teamB.wickets}`,
+        })),
+      };
+      fallbackAnswer =
+        lang === 'hinglish'
+          ? `Abhi ${liveMatches.length} matches live hain. Aap kis match ke baare mein pooch rahe hain?\n${liveMatches.map((m) => `- ${m.name}`).join('\n')}`
+          : lang === 'hindi'
+          ? `अभी ${liveMatches.length} मैच लाइव हैं। आप किस मैच के बारे में पूछना चाहते हैं?\n${liveMatches.map((m) => `- ${m.name}`).join('\n')}`
+          : `There are ${liveMatches.length} live matches right now. Which match would you like to know about?\n${liveMatches.map((m) => `- ${m.name}`).join('\n')}`;
     } else {
       const hist = await buildHistoricalContext(allMatches);
       intent = 'historical';

@@ -19,11 +19,41 @@ export default function LiveChat() {
   const [text, setText] = useState('');
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [pendingMsg, setPendingMsg] = useState(null);
   const [moderationError, setModerationError] = useState('');
   const [rateLimitError, setRateLimitError] = useState('');
+  const [retryRemainingSec, setRetryRemainingSec] = useState(0);
   const [generalError, setGeneralError] = useState('');
 
   const feedRef = useRef(null);
+  const sendingRef = useRef(false);
+
+  const retryStorageKey = user?.id ? `krikbuzz_chat_retry_until_${user.id}` : '';
+
+  // Restore any active rate-limit countdown across route navigation/remount
+  useEffect(() => {
+    if (!retryStorageKey) return undefined;
+    const syncCountdown = () => {
+      try {
+        const until = Number(sessionStorage.getItem(retryStorageKey) || 0);
+        const leftMs = until - Date.now();
+        if (leftMs > 0) {
+          const sec = Math.ceil(leftMs / 1000);
+          setRetryRemainingSec(sec);
+          setRateLimitError(`Rate limit exceeded. Maximum 5 messages per 10 seconds. Try again in ${sec}s.`);
+        } else {
+          sessionStorage.removeItem(retryStorageKey);
+          setRetryRemainingSec(0);
+          setRateLimitError('');
+        }
+      } catch {
+        setRetryRemainingSec(0);
+      }
+    };
+    syncCountdown();
+    const timer = setInterval(syncCountdown, 250);
+    return () => clearInterval(timer);
+  }, [retryStorageKey]);
 
   useEffect(() => {
     let active = true;
@@ -70,35 +100,58 @@ export default function LiveChat() {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [messages]);
+  }, [messages, pendingMsg]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (sendingRef.current || retryRemainingSec > 0) return;
     const clean = text.trim();
     if (!clean) return;
 
+    sendingRef.current = true;
     setModerationError('');
     setRateLimitError('');
     setGeneralError('');
     setSending(true);
+    setText('');
+    setPendingMsg({
+      id: `pending-${Date.now()}`,
+      userName: user?.name || 'You',
+      text: clean,
+      createdAt: new Date().toISOString(),
+    });
 
     try {
       const saved = await sendChatMessage(matchId, clean);
+      setPendingMsg(null);
       appendMessage(saved);
-      setText('');
     } catch (err) {
+      setPendingMsg(null);
+      // Restore draft so user can edit and retry without retyping (unless they already typed new text)
+      setText((current) => (current ? current : clean));
       if (err.status === 422) {
         setModerationError(
           err.message || 'Your message was rejected by automated moderation for abusive language.'
         );
       } else if (err.status === 429) {
+        const retryMs = Number(err.data?.retryAfterMs) || 10_000;
+        const sec = Math.max(1, Math.ceil(retryMs / 1000));
+        setRetryRemainingSec(sec);
+        if (retryStorageKey) {
+          try {
+            sessionStorage.setItem(retryStorageKey, String(Date.now() + retryMs));
+          } catch {
+            // ignore storage errors
+          }
+        }
         setRateLimitError(
-          err.message || 'Rate limit reached. Maximum 5 messages per 10 seconds.'
+          err.message || `Rate limit reached. Maximum 5 messages per 10 seconds. Try again in ${sec}s.`
         );
       } else {
         setGeneralError(err.message || 'Could not send message.');
       }
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -184,7 +237,7 @@ export default function LiveChat() {
                 Loading live match messages...
               </p>
             </div>
-          ) : messages.length === 0 ? (
+          ) : messages.length === 0 && !pendingMsg ? (
             <div className="p-gutter-xl flex flex-col items-center justify-center text-center gap-gutter-sm min-h-[300px]">
               <div className="w-11 h-11 rounded-full bg-surface-container-high border border-outline-variant flex items-center justify-center text-on-surface-variant">
                 <IconChat className="w-5 h-5" />
@@ -241,6 +294,30 @@ export default function LiveChat() {
                   </div>
                 );
               })}
+              {pendingMsg && (
+                <div
+                  key={pendingMsg.id}
+                  aria-live="polite"
+                  className="flex items-start justify-end gap-gutter-sm opacity-75"
+                >
+                  <div className="flex-1 max-w-xl bg-primary-container/15 border border-primary/30 border-dashed rounded-md px-gutter-md py-gutter-sm">
+                    <div className="flex items-center justify-between gap-gutter-sm">
+                      <span className="font-label text-label-md text-primary">
+                        {pendingMsg.userName} (Sending...)
+                      </span>
+                      <span className="font-mono text-mono-sm text-secondary tabular-nums">
+                        Checking...
+                      </span>
+                    </div>
+                    <p className="font-body text-body-md text-on-surface mt-1 break-words">
+                      {pendingMsg.text}
+                    </p>
+                  </div>
+                  <div className="w-8 h-8 rounded-full bg-primary/70 text-on-primary font-label text-label-sm flex items-center justify-center shrink-0">
+                    {getInitials(pendingMsg.userName)}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -257,10 +334,14 @@ export default function LiveChat() {
               />
               <button
                 type="submit"
-                disabled={sending || !text.trim()}
+                disabled={sending || retryRemainingSec > 0 || !text.trim()}
                 className="px-gutter-md py-2.5 rounded-DEFAULT bg-primary text-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change whitespace-nowrap shrink-0 disabled:opacity-50"
               >
-                {sending ? 'Checking...' : 'Send'}
+                {sending
+                  ? 'Checking...'
+                  : retryRemainingSec > 0
+                  ? `Wait ${retryRemainingSec}s`
+                  : 'Send'}
               </button>
             </form>
             <div className="flex flex-wrap items-center justify-between gap-gutter-sm">

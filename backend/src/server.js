@@ -17,11 +17,12 @@ async function startServer() {
   // Start automatic scheduled match launcher
   schedulerService.start(5000);
 
-  // Resume any match that was actively running before server restart
+  // Resume any match that was actively running before server restart (never start future-scheduled matches)
   const Match = require('./models/Match');
   const interruptedMatches = await Match.find({
     status: 'live',
     simulatorStatus: 'running',
+    $or: [{ scheduledAt: null }, { scheduledAt: { $lte: new Date() } }],
   })
     .select('_id name')
     .lean();

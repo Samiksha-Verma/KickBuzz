@@ -143,11 +143,11 @@ router.get('/:id/commentaries', async (req, res, next) => {
 // GET /api/matches/:id/predictions
 router.get('/:id/predictions', authenticate, async (req, res, next) => {
   try {
-    const predictions = await predictionService.getUserPredictions(
-      req.params.id,
-      req.user._id
-    );
-    res.json({ predictions });
+    const [predictions, predictionWindow] = await Promise.all([
+      predictionService.getUserPredictions(req.params.id, req.user._id),
+      predictionService.getPredictionWindow(req.params.id),
+    ]);
+    res.json({ predictions, predictionWindow });
   } catch (err) {
     next(err);
   }

@@ -4,37 +4,35 @@ import { FanLayout } from '../layouts/FanLayout';
 import { useAuth } from '../context/AuthContext';
 import { useMatchContext } from '../context/MatchContext';
 import {
-  fetchMatch,
   askMatchQuestion,
   fetchAskHistory,
   clearAskHistory,
 } from '../services/matchService';
-import { formatOvers, calculateRunRate, getInitials } from '../utils/cricket';
+import { formatOvers, getInitials } from '../utils/cricket';
 import { IconSparkles, IconAlert } from '../components/common/Icons';
 
 const SUGGESTIONS = [
+  'Abhi kaun-kaun se matches live hain?',
   'Which team has the highest score among all stored matches?',
-  'Who scored the most runs?',
-  'What was the result of the previous completed match?',
-  'Abhi score kitna hai?',
-  'Last over mein kitne run bane?',
-  'Best bowling figures across stored matches?',
+  'All stored matches mein top scorer kaun hai?',
+  'Previous completed match ka result kya tha?',
+  'Upcoming matches kab start honge?',
+  'Dusre live match ka score batao',
 ];
 
 export default function MatchAssistant() {
   const { user } = useAuth();
-  const { activeMatchId, matches } = useMatchContext();
-  const matchId = activeMatchId || 'global';
-  const hasRealMatch = Boolean(activeMatchId && matches.some((m) => m.id === activeMatchId));
+  // Ask Match AI is completely independent of the scoreboard match selector;
+  // it always queries across ALL matches stored in MongoDB using 'global' scope.
+  const { matches, liveMatches, upcomingMatches, completedMatches } = useMatchContext();
 
   const welcomeMessage = {
     id: 'welcome',
     role: 'assistant',
-    text: `Hi ${user?.name?.split(' ')[0] || 'there'}! I'm Krikbuzz AI. Ask me about live or completed matches, historical records, or chat naturally in English, Hindi, or Hinglish.`,
+    text: `Hi ${user?.name?.split(' ')[0] || 'there'}! I'm Krikbuzz AI. Ask me about any live, upcoming, or completed match — or historical records — in English, Hindi, or Hinglish.`,
     createdAt: '',
   };
 
-  const [match, setMatch] = useState(null);
   const [question, setQuestion] = useState('');
   const [thinking, setThinking] = useState(false);
   const [historyLoaded, setHistoryLoaded] = useState(false);
@@ -43,10 +41,10 @@ export default function MatchAssistant() {
 
   const threadRef = useRef(null);
 
-  // Load persisted conversation history from MongoDB on mount so refresh preserves chat
+  // Load persisted global conversation history from MongoDB on mount
   useEffect(() => {
     let active = true;
-    fetchAskHistory(matchId, 'global')
+    fetchAskHistory('global', 'global')
       .then((saved) => {
         if (!active) return;
         if (saved.length > 0) {
@@ -65,27 +63,6 @@ export default function MatchAssistant() {
       active = false;
     };
   }, [user?.id]);
-
-  // Keep active match context fresh without clearing conversation history
-  useEffect(() => {
-    let active = true;
-    if (!hasRealMatch) {
-      setMatch(null);
-      return undefined;
-    }
-    const load = () =>
-      fetchMatch(activeMatchId)
-        .then((m) => {
-          if (active) setMatch(m);
-        })
-        .catch(() => {});
-    load();
-    const t = setInterval(load, 5000);
-    return () => {
-      active = false;
-      clearInterval(t);
-    };
-  }, [activeMatchId, hasRealMatch]);
 
   useEffect(() => {
     if (threadRef.current) {
@@ -109,7 +86,7 @@ export default function MatchAssistant() {
     setThinking(true);
 
     try {
-      const answer = await askMatchQuestion(matchId, cleanQ, 'global');
+      const answer = await askMatchQuestion('global', cleanQ, 'global');
       setThread((prev) => [
         ...prev,
         {
@@ -142,32 +119,13 @@ export default function MatchAssistant() {
 
   const handleClearChat = async () => {
     try {
-      await clearAskHistory(matchId, 'global');
+      await clearAskHistory('global', 'global');
       setThread([welcomeMessage]);
       setInputError('');
     } catch (err) {
       setInputError(err.message || 'Could not clear conversation.');
     }
   };
-
-  const battingTeam = match?.battingTeam === 'teamB' ? match?.teamB : match?.teamA;
-  const currentBattingStats = (match?.battingStats || []).filter(
-    (b) => b.innings === (match?.currentInnings || 1)
-  );
-  const topBatter =
-    currentBattingStats.length > 0
-      ? [...currentBattingStats].sort((a, b) => b.runs - a.runs)[0]
-      : null;
-
-  const currentBowlingStats = (match?.bowlingStats || []).filter(
-    (b) => b.innings === (match?.currentInnings || 1)
-  );
-  const bestBowler =
-    currentBowlingStats.length > 0
-      ? [...currentBowlingStats].sort(
-          (a, b) => b.wickets - a.wickets || a.runsConceded - b.runsConceded
-        )[0]
-      : null;
 
   const formatMsgTime = (msg) => {
     if (msg.time) return msg.time;
@@ -188,14 +146,12 @@ export default function MatchAssistant() {
           </p>
         </div>
         <div className="flex items-center gap-gutter-sm">
-          {match && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container border border-outline text-primary font-label text-label-md whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-primary" />
-              <span>
-                {battingTeam?.shortName} {match.score}/{match.wickets} · {formatOvers(match.legalBalls)} ov
-              </span>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-surface-container border border-outline text-primary font-label text-label-md whitespace-nowrap">
+            <span className="w-2 h-2 rounded-full bg-primary" />
+            <span>
+              All Matches · {liveMatches.length} Live · {matches.length} Stored
             </span>
-          )}
+          </span>
           {thread.length > 1 && (
             <button
               type="button"
@@ -335,73 +291,62 @@ export default function MatchAssistant() {
           </div>
         </section>
 
-        {/* Right Context Panel */}
+        {/* Right Context Panel: Cross-Match Database Overview */}
         <aside className="flex flex-col gap-gutter-md">
           <section className="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md">
             <div className="flex items-center justify-between gap-gutter-sm">
               <span className="font-label text-label-sm text-on-surface-variant">
-                ACTIVE MATCH CONTEXT
+                ALL STORED MATCHES
               </span>
               <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
                 <span className="w-1.5 h-1.5 rounded-full bg-primary" />
-                <span>{match?.status?.toUpperCase() || `${matches.length} STORED`}</span>
+                <span>{matches.length} TOTAL</span>
               </span>
             </div>
 
-            {match ? (
-              <div className="flex flex-col gap-3 divide-y divide-outline-variant">
-                <div className="flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Match</span>
-                  <span className="font-label text-label-md text-on-surface text-right">
-                    {match.name}
-                  </span>
-                </div>
-                <div className="pt-3 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Score</span>
-                  <span className="font-mono text-mono-lg text-on-surface tabular-nums">
-                    {`${battingTeam?.shortName} ${match.score}/${match.wickets}`}
-                  </span>
-                </div>
-                <div className="pt-3 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Innings</span>
-                  <span className="font-label text-label-md text-on-surface">
-                    {`Innings ${match.currentInnings} (${formatOvers(match.legalBalls)} ov)`}
-                  </span>
-                </div>
-                <div className="pt-3 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Run Rate</span>
-                  <span className="font-mono text-mono-sm text-primary tabular-nums">
-                    {calculateRunRate(match.score, match.legalBalls)}
-                  </span>
-                </div>
-                <div className="pt-3 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Top Scorer</span>
-                  <span className="font-mono text-mono-sm text-primary tabular-nums">
-                    {topBatter ? `${topBatter.name} ${topBatter.runs} (${topBatter.balls})` : 'N/A'}
-                  </span>
-                </div>
-                <div className="pt-3 flex items-center justify-between gap-gutter-sm">
-                  <span className="font-body text-body-sm text-on-surface-variant">Best Bowler</span>
-                  <span className="font-mono text-mono-sm text-secondary tabular-nums">
-                    {bestBowler
-                      ? `${bestBowler.name} ${bestBowler.wickets}/${bestBowler.runsConceded}`
-                      : 'N/A'}
-                  </span>
-                </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div className="bg-surface-container-high rounded-DEFAULT p-2.5 text-center">
+                <p className="font-mono text-mono-md text-primary tabular-nums">{liveMatches.length}</p>
+                <p className="font-label text-[10px] text-on-surface-variant">LIVE</p>
+              </div>
+              <div className="bg-surface-container-high rounded-DEFAULT p-2.5 text-center">
+                <p className="font-mono text-mono-md text-secondary tabular-nums">{upcomingMatches.length}</p>
+                <p className="font-label text-[10px] text-on-surface-variant">UPCOMING</p>
+              </div>
+              <div className="bg-surface-container-high rounded-DEFAULT p-2.5 text-center">
+                <p className="font-mono text-mono-md text-on-surface tabular-nums">{completedMatches.length}</p>
+                <p className="font-label text-[10px] text-on-surface-variant">DONE</p>
+              </div>
+            </div>
+
+            {matches.length > 0 ? (
+              <div className="flex flex-col divide-y divide-outline-variant max-h-[260px] overflow-y-auto">
+                {matches.map((m) => (
+                  <Link
+                    key={m.id}
+                    to={`/matches/${encodeURIComponent(m.id)}`}
+                    className="py-2.5 flex items-center justify-between gap-2 hover:text-primary transition-colors"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-label text-label-md text-on-surface truncate">
+                        {m.teamA?.shortName} vs {m.teamB?.shortName}
+                      </p>
+                      <p className="font-body text-body-sm text-on-surface-variant">
+                        {m.status.toUpperCase()}
+                      </p>
+                    </div>
+                    <span className="font-mono text-mono-sm text-primary tabular-nums shrink-0">
+                      {m.status === 'upcoming'
+                        ? 'TBD'
+                        : `${m.score}/${m.wickets} (${formatOvers(m.legalBalls)})`}
+                    </span>
+                  </Link>
+                ))}
               </div>
             ) : (
               <p className="font-body text-body-sm text-on-surface-variant">
-                You can ask about any of the {matches.length} stored matches in the database.
+                No matches stored in MongoDB yet.
               </p>
-            )}
-
-            {hasRealMatch && (
-              <Link
-                to={`/matches/${encodeURIComponent(activeMatchId)}`}
-                className="w-full text-center px-gutter-md py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-label text-label-md hover:border-primary transition-colors duration-state-change"
-              >
-                View Full Scorecard
-              </Link>
             )}
           </section>
 

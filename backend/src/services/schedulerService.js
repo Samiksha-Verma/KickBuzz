@@ -26,11 +26,14 @@ class MatchSchedulerService {
         .lean();
 
       for (const m of dueMatches) {
+        if (!m.scheduledAt) continue;
+        const scheduledMs = new Date(m.scheduledAt).getTime();
+        if (Number.isNaN(scheduledMs) || scheduledMs > Date.now()) continue;
         if (simulatorService.isRunning(m._id)) continue;
         try {
           console.log(
             `[Scheduler] Auto-starting scheduled match "${m.name}" (${m._id}) scheduled for ${new Date(
-              m.scheduledAt
+              scheduledMs
             ).toISOString()}`
           );
           await simulatorService.start(m._id);
