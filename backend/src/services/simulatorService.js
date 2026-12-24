@@ -17,10 +17,31 @@ const { matchSubscriptions } = require('../websocket/matchSubscriptions');
  */
 class SimulatorService {
   constructor() {
-    /** @type {Map<string, { timer: NodeJS.Timeout, intervalMs: number, inFlight: boolean, startedAt: Date }>} */
+    /** @type {Map<string, { timer: NodeJS.Timeout, intervalMs: number, inFlight: boolean, tickPromise: Promise|null, startedAt: Date }>} */
     this.loops = new Map();
-    /** @type {Map<string, NodeJS.Timeout>} */
+    /** @type {Map<string, { timer: NodeJS.Timeout, token: symbol }>} */
     this.pendingResets = new Map();
+    /** @type {Map<string, Promise>} */
+    this.opLocks = new Map();
+  }
+
+  /**
+   * Per-match asynchronous operation mutex.
+   * Serializes start(), pause(), stop(), reset(), and auto-reset execution for a match
+   * while allowing different matches to run completely independently.
+   * Always releases and prunes completed entries to prevent deadlocks and memory growth.
+   */
+  withOpLock(matchId, fn) {
+    const prev = this.opLocks.get(matchId) || Promise.resolve();
+    const next = prev.then(fn, fn);
+    const tail = next.catch(() => {});
+    this.opLocks.set(matchId, tail);
+    tail.finally(() => {
+      if (this.opLocks.get(matchId) === tail) {
+        this.opLocks.delete(matchId);
+      }
+    });
+    return next;
   }
 
   isRunning(matchId) {
@@ -32,22 +53,22 @@ class SimulatorService {
   }
 
   clearPendingReset(matchId) {
-    const t = this.pendingResets.get(matchId);
-    if (t) {
-      clearTimeout(t);
+    const entry = this.pendingResets.get(matchId);
+    if (entry) {
+      clearTimeout(entry.timer);
       this.pendingResets.delete(matchId);
     }
   }
 
-  async tick(matchId) {
-    const state = this.loops.get(matchId);
-    if (!state || state.inFlight) return;
-    state.inFlight = true;
-
+  async _runTick(matchId, state) {
     try {
       const result = await recordDelivery(matchId);
+      // If loop was stopped/reset while recordDelivery was awaiting, skip broadcasts/side-effects
+      if (this.loops.get(matchId) !== state) {
+        return;
+      }
       if (result.skipped) {
-        await this.stop(matchId);
+        await this.withOpLock(matchId, () => this._stop(matchId, { fromTick: true }));
         return;
       }
 
@@ -104,36 +125,74 @@ class SimulatorService {
       if (matchCompleted) {
         const shouldAutoReset = Boolean(matchSnapshot.autoResetOnComplete);
         const intervalMs = state.intervalMs;
-        await this.stop(matchId);
+        await this.withOpLock(matchId, async () => {
+          // Only stop/schedule if this tick's loop is still the active loop (not already stopped/reset)
+          if (this.loops.get(matchId) === state) {
+            await this._stop(matchId, { fromTick: true });
+          }
 
-        if (shouldAutoReset) {
-          console.log(
-            `[Simulator] Match "${matchId}" completed. Auto-resetting and restarting in 10s...`
-          );
-          const resetTimer = setTimeout(async () => {
-            this.pendingResets.delete(matchId);
-            try {
-              await this.reset(matchId);
-              await this.start(matchId, { intervalMs, autoResetOnComplete: true });
-            } catch (err) {
-              console.error(`[Simulator] Auto-reset failed for "${matchId}":`, err.message);
+          if (shouldAutoReset) {
+            const fresh = await Match.findById(matchId)
+              .select('status autoResetOnComplete')
+              .lean();
+            if (!fresh || fresh.status !== 'completed' || !fresh.autoResetOnComplete) {
+              return;
             }
-          }, 10_000);
-          if (resetTimer.unref) resetTimer.unref();
-          this.pendingResets.set(matchId, resetTimer);
-        }
+            console.log(
+              `[Simulator] Match "${matchId}" completed. Auto-resetting and restarting in 10s...`
+            );
+            const token = Symbol('autoReset');
+            const resetTimer = setTimeout(() => {
+              this.withOpLock(matchId, async () => {
+                const pending = this.pendingResets.get(matchId);
+                // Abort if admin explicitly called stop/pause/reset/start (token cleared or replaced)
+                if (!pending || pending.token !== token) return;
+                this.pendingResets.delete(matchId);
+
+                try {
+                  const latest = await Match.findById(matchId)
+                    .select('status autoResetOnComplete')
+                    .lean();
+                  if (!latest || latest.status !== 'completed' || !latest.autoResetOnComplete) {
+                    return;
+                  }
+                  await this._reset(matchId);
+                  await this._start(matchId, { intervalMs, autoResetOnComplete: true });
+                } catch (err) {
+                  console.error(`[Simulator] Auto-reset failed for "${matchId}":`, err.message);
+                }
+              }).catch((err) =>
+                console.error(`[Simulator] Auto-reset lock error for "${matchId}":`, err.message)
+              );
+            }, 10_000);
+            if (resetTimer.unref) resetTimer.unref();
+            this.pendingResets.set(matchId, { timer: resetTimer, token });
+          }
+        });
       }
     } catch (err) {
       console.error(`[Simulator] Tick error on match "${matchId}":`, err.message);
-    } finally {
-      if (state) state.inFlight = false;
     }
   }
 
-  async start(matchId, { intervalMs, autoResetOnComplete } = {}) {
+  tick(matchId) {
+    const state = this.loops.get(matchId);
+    if (!state || state.inFlight) return;
+    state.inFlight = true;
+    const promise = this._runTick(matchId, state).finally(() => {
+      state.inFlight = false;
+      if (state.tickPromise === promise) {
+        state.tickPromise = null;
+      }
+    });
+    state.tickPromise = promise;
+    return promise;
+  }
+
+  async _start(matchId, { intervalMs, autoResetOnComplete } = {}) {
     this.clearPendingReset(matchId);
 
-    let match = await Match.findById(matchId);
+    const match = await Match.findById(matchId);
     if (!match) {
       throw new HttpError(404, 'Match not found');
     }
@@ -180,6 +239,7 @@ class SimulatorService {
       timer,
       intervalMs: safeInterval,
       inFlight: false,
+      tickPromise: null,
       startedAt: new Date(),
     });
 
@@ -202,7 +262,11 @@ class SimulatorService {
     };
   }
 
-  async pause(matchId) {
+  start(matchId, options = {}) {
+    return this.withOpLock(matchId, () => this._start(matchId, options));
+  }
+
+  async _pause(matchId) {
     this.clearPendingReset(matchId);
     const match = await Match.findById(matchId);
     if (!match) {
@@ -213,6 +277,9 @@ class SimulatorService {
     if (loop) {
       clearInterval(loop.timer);
       this.loops.delete(matchId);
+      if (loop.tickPromise) {
+        await loop.tickPromise.catch(() => {});
+      }
     }
 
     match.simulatorStatus = 'paused';
@@ -231,12 +298,19 @@ class SimulatorService {
     };
   }
 
-  async stop(matchId) {
+  pause(matchId) {
+    return this.withOpLock(matchId, () => this._pause(matchId));
+  }
+
+  async _stop(matchId, { fromTick = false } = {}) {
     this.clearPendingReset(matchId);
     const loop = this.loops.get(matchId);
     if (loop) {
       clearInterval(loop.timer);
       this.loops.delete(matchId);
+      if (!fromTick && loop.tickPromise) {
+        await loop.tickPromise.catch(() => {});
+      }
     }
 
     const match = await Match.findById(matchId);
@@ -257,12 +331,20 @@ class SimulatorService {
     };
   }
 
-  async reset(matchId) {
+  stop(matchId) {
+    return this.withOpLock(matchId, () => this._stop(matchId));
+  }
+
+  async _reset(matchId) {
     this.clearPendingReset(matchId);
     const loop = this.loops.get(matchId);
     if (loop) {
       clearInterval(loop.timer);
       this.loops.delete(matchId);
+      // Wait for any in-flight tick to finish BEFORE deleting match records
+      if (loop.tickPromise) {
+        await loop.tickPromise.catch(() => {});
+      }
     }
 
     const match = await Match.findById(matchId);
@@ -341,9 +423,13 @@ class SimulatorService {
     };
   }
 
+  reset(matchId) {
+    return this.withOpLock(matchId, () => this._reset(matchId));
+  }
+
   stopAll() {
-    for (const [matchId, t] of this.pendingResets.entries()) {
-      clearTimeout(t);
+    for (const [matchId, entry] of this.pendingResets.entries()) {
+      clearTimeout(entry.timer);
       this.pendingResets.delete(matchId);
     }
     for (const [matchId, loop] of this.loops.entries()) {

@@ -149,32 +149,283 @@ function formatBallEvent(ballDoc) {
 }
 
 /**
- * Apply a single delivery to a match, atomically persisting the Ball FIRST,
- * then updating the Match snapshot. If persistence fails, nothing is broadcast.
- *
- * Returns { ballEvent, matchSnapshot, completedOver, inningsCompleted, matchCompleted }.
+ * Per-match in-process async mutex so concurrent delivery calls for the same match
+ * are strictly serialized and cannot race on sequence allocation or innings limits.
+ * Cross-process concurrency is additionally guarded by unique (matchId, seq) on Ball
+ * and conditional atomic Match.findOneAndUpdate filters.
  */
-async function recordDelivery(matchId, customDelivery = null) {
+const matchLocks = new Map();
+
+function withMatchLock(matchId, fn) {
+  const prev = matchLocks.get(matchId) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  // Keep chain alive without unhandled rejections, and clean up when tail settles
+  const tail = next.catch(() => {});
+  matchLocks.set(matchId, tail);
+  tail.finally(() => {
+    if (matchLocks.get(matchId) === tail) {
+      matchLocks.delete(matchId);
+    }
+  });
+  return next;
+}
+
+function buildFallbackBatters(teamObj) {
+  const tag = teamObj?.shortName || 'TM';
+  return Array.from({ length: 11 }, (_, i) => `${tag} Batter ${i + 1}`);
+}
+
+function buildFallbackBowlers(teamObj) {
+  const tag = teamObj?.shortName || 'TM';
+  return Array.from({ length: 4 }, (_, i) => `${tag} Bowler ${i + 1}`);
+}
+
+function computeMatchResultText(match, battingKey, nextWickets, nextLegalBalls, maxLegalBalls, targetChased) {
+  const teamA = match.teamA;
+  const teamB = match.teamB;
+  if (targetChased) {
+    const wicketsLeft = Math.max(0, 10 - nextWickets);
+    const winner = match[battingKey].name;
+    const ballsLeft = Math.max(0, maxLegalBalls - nextLegalBalls);
+    return `${winner} won by ${wicketsLeft} wicket${wicketsLeft !== 1 ? 's' : ''} (${ballsLeft} ball${ballsLeft !== 1 ? 's' : ''} remaining)`;
+  }
+  if (teamA.score === teamB.score) {
+    return 'Match Tied';
+  }
+  const winner = teamA.score > teamB.score ? teamA : teamB;
+  const margin = Math.abs(teamA.score - teamB.score);
+  return `${winner.name} won by ${margin} run${margin !== 1 ? 's' : ''}`;
+}
+
+/**
+ * Reconcile a match snapshot if one or more Ball documents exist with seq > match.lastSeq
+ * (for example after an abrupt process crash between Ball.create() and Match update on
+ * standalone MongoDB where multi-document transactions are unavailable).
+ */
+async function reconcileMatchSnapshot(matchId) {
   const match = await Match.findById(matchId);
+  if (!match) return null;
+
+  const expectedLastSeq = match.lastSeq || 0;
+  const orphanBalls = await Ball.find({
+    matchId,
+    seq: { $gt: expectedLastSeq },
+  })
+    .sort({ seq: 1 })
+    .lean();
+
+  if (orphanBalls.length === 0) {
+    return match;
+  }
+
+  const maxLegalBalls = (match.maxOvers || 20) * 6;
+  let lastSeq = expectedLastSeq;
+
+  for (const ball of orphanBalls) {
+    lastSeq = ball.seq;
+    if (match.status === 'completed') break;
+
+    const ballInnings = ball.innings;
+    if (ballInnings !== match.currentInnings) continue;
+
+    const battingKey = match.battingTeam || (match.currentInnings === 1 ? 'teamA' : 'teamB');
+    const bowlingKey = battingKey === 'teamA' ? 'teamB' : 'teamA';
+
+    match.status = 'live';
+    match.score = ball.scoreAfter;
+    match.wickets = ball.wicketsAfter;
+    match.legalBalls = ball.legalBallsAfter;
+    match.lastSeq = ball.seq;
+    match.lastBallAt = ball.createdAt || new Date();
+    match[battingKey].score = ball.scoreAfter;
+    match[battingKey].wickets = ball.wicketsAfter;
+    match[battingKey].legalBalls = ball.legalBallsAfter;
+
+    const targetChased =
+      ballInnings === 2 && match.target !== null && match.score >= match.target;
+    const inningsEnded =
+      match.wickets >= 10 || match.legalBalls >= maxLegalBalls || targetChased;
+
+    if (inningsEnded) {
+      if (ballInnings === 1) {
+        match.target = match.score + 1;
+        match.currentInnings = 2;
+        match.battingTeam = bowlingKey;
+        match.score = 0;
+        match.wickets = 0;
+        match.legalBalls = 0;
+        const nextBatKey = match.battingTeam;
+        const nextBowlKey = nextBatKey === 'teamA' ? 'teamB' : 'teamA';
+        const nextBowlersKey = nextBowlKey === 'teamA' ? 'bowlersA' : 'bowlersB';
+        const nextBatRoster =
+          Array.isArray(match.roster?.[nextBatKey]) && match.roster[nextBatKey].length >= 2
+            ? match.roster[nextBatKey]
+            : buildFallbackBatters(match[nextBatKey]);
+        const nextBowlRoster =
+          Array.isArray(match.roster?.[nextBowlersKey]) && match.roster[nextBowlersKey].length >= 1
+            ? match.roster[nextBowlersKey]
+            : buildFallbackBowlers(match[nextBowlKey]);
+        match.currentPlayers = {
+          striker: nextBatRoster[0],
+          nonStriker: nextBatRoster[1],
+          bowler: nextBowlRoster[0],
+          nextBatterIndex: 2,
+        };
+      } else {
+        match.status = 'completed';
+        match.simulatorStatus = 'stopped';
+        match.resultText = computeMatchResultText(
+          match,
+          battingKey,
+          match.wickets,
+          match.legalBalls,
+          maxLegalBalls,
+          targetChased
+        );
+      }
+    }
+  }
+
+  match.lastSeq = Math.max(match.lastSeq || 0, lastSeq);
+  const patch = {
+    status: match.status,
+    simulatorStatus: match.simulatorStatus,
+    currentInnings: match.currentInnings,
+    battingTeam: match.battingTeam,
+    score: match.score,
+    wickets: match.wickets,
+    legalBalls: match.legalBalls,
+    target: match.target,
+    resultText: match.resultText,
+    lastSeq: match.lastSeq,
+    lastBallAt: match.lastBallAt,
+    teamA: match.teamA,
+    teamB: match.teamB,
+    currentPlayers: match.currentPlayers,
+  };
+
+  const reconciled = await Match.findOneAndUpdate(
+    { _id: matchId, lastSeq: expectedLastSeq },
+    { $set: patch },
+    { new: true }
+  );
+
+  return reconciled || (await Match.findById(matchId));
+}
+
+/**
+ * Apply a single delivery to a match.
+ * Standalone-MongoDB-safe atomic guarantee:
+ *  - Serialized per match via in-process mutex.
+ *  - Reconciles any orphan persisted Ball(s) before applying the next delivery.
+ *  - Strictly rejects legal AND illegal deliveries once maxOvers * 6 legal balls,
+ *    10 wickets, or target chase is reached.
+ *  - Persists Ball FIRST (unique (matchId, seq)), then conditionally updates Match
+ *    via findOneAndUpdate guarded on lastSeq, currentInnings, status, legalBalls,
+ *    wickets, and target.
+ *  - Rolls back (deletes) the newly created Ball document if the conditional Match
+ *    update conflicts or throws an error so Ball and Match stay consistent.
+ *
+ * Returns { ballEvent, matchSnapshot, completedOver, inningsCompleted, matchCompleted }
+ * or { skipped: true, rejected: true, reason, matchSnapshot }.
+ */
+async function recordDeliveryInternal(matchId, customDelivery = null) {
+  let match = await Match.findById(matchId);
   if (!match) {
     throw new Error(`Match not found: ${matchId}`);
   }
+
+  // Reconcile if a prior process died between Ball.create() and Match update
+  const latestBallCheck = await Ball.findOne({ matchId }).sort({ seq: -1 }).select('seq').lean();
+  if (latestBallCheck && latestBallCheck.seq > (match.lastSeq || 0)) {
+    match = await reconcileMatchSnapshot(matchId);
+    if (!match) {
+      throw new Error(`Match not found: ${matchId}`);
+    }
+  }
+
   if (match.status === 'completed') {
-    return { skipped: true, reason: 'Match already completed', matchSnapshot: match.toJSON() };
+    return {
+      skipped: true,
+      rejected: true,
+      reason: 'Match already completed',
+      matchSnapshot: match.toJSON(),
+    };
+  }
+
+  const maxLegalBalls = (match.maxOvers || 20) * 6;
+  const innings = match.currentInnings;
+  const battingKey = match.battingTeam || (innings === 1 ? 'teamA' : 'teamB');
+  const bowlingKey = battingKey === 'teamA' ? 'teamB' : 'teamA';
+
+  // Strict pre-persistence innings completion guard (rejects BOTH legal and Wide/No-Ball deliveries)
+  const targetAlreadyChased =
+    innings === 2 && match.target !== null && match.target !== undefined && match.score >= match.target;
+  const inningsAlreadyComplete =
+    match.legalBalls >= maxLegalBalls || match.wickets >= 10 || targetAlreadyChased;
+
+  if (inningsAlreadyComplete) {
+    const reason =
+      match.wickets >= 10
+        ? `Innings ${innings} already complete (10 wickets fallen)`
+        : targetAlreadyChased
+        ? `Innings ${innings} already complete (target chased)`
+        : `Innings ${innings} already complete (maximum ${match.maxOvers || 20} overs / ${maxLegalBalls} legal balls reached)`;
+
+    const expectedLastSeq = match.lastSeq || 0;
+    const finalizedPatch = {};
+    if (innings === 1) {
+      finalizedPatch.target = match.score + 1;
+      finalizedPatch.currentInnings = 2;
+      finalizedPatch.battingTeam = bowlingKey;
+      finalizedPatch.score = 0;
+      finalizedPatch.wickets = 0;
+      finalizedPatch.legalBalls = 0;
+      const nextBowlersKey = battingKey === 'teamA' ? 'bowlersA' : 'bowlersB';
+      const nextBatRoster =
+        Array.isArray(match.roster?.[bowlingKey]) && match.roster[bowlingKey].length >= 2
+          ? match.roster[bowlingKey]
+          : buildFallbackBatters(match[bowlingKey]);
+      const nextBowlRoster =
+        Array.isArray(match.roster?.[nextBowlersKey]) && match.roster[nextBowlersKey].length >= 1
+          ? match.roster[nextBowlersKey]
+          : buildFallbackBowlers(match[battingKey]);
+      finalizedPatch.currentPlayers = {
+        striker: nextBatRoster[0],
+        nonStriker: nextBatRoster[1],
+        bowler: nextBowlRoster[0],
+        nextBatterIndex: 2,
+      };
+    } else {
+      finalizedPatch.status = 'completed';
+      finalizedPatch.simulatorStatus = 'stopped';
+      finalizedPatch.resultText = computeMatchResultText(
+        match,
+        battingKey,
+        match.wickets,
+        match.legalBalls,
+        maxLegalBalls,
+        targetAlreadyChased
+      );
+    }
+
+    const updatedMatch = await Match.findOneAndUpdate(
+      { _id: matchId, status: { $ne: 'completed' }, currentInnings: innings, lastSeq: expectedLastSeq },
+      { $set: finalizedPatch },
+      { new: true }
+    );
+
+    return {
+      skipped: true,
+      rejected: true,
+      reason,
+      inningsCompleted: innings,
+      matchCompleted: innings === 2,
+      matchSnapshot: (updatedMatch || match).toJSON(),
+    };
   }
 
   // Ensure rosters and currentPlayers are initialized with non-empty arrays
-  const battingKey = match.battingTeam || (match.currentInnings === 1 ? 'teamA' : 'teamB');
-  const bowlingKey = battingKey === 'teamA' ? 'teamB' : 'teamA';
-  const buildFallbackBatters = (teamObj) => {
-    const tag = teamObj?.shortName || 'TM';
-    return Array.from({ length: 11 }, (_, i) => `${tag} Batter ${i + 1}`);
-  };
-  const buildFallbackBowlers = (teamObj) => {
-    const tag = teamObj?.shortName || 'TM';
-    return Array.from({ length: 4 }, (_, i) => `${tag} Bowler ${i + 1}`);
-  };
-
   const battingRoster =
     match.roster && Array.isArray(match.roster[battingKey]) && match.roster[battingKey].length >= 2
       ? match.roster[battingKey]
@@ -194,7 +445,6 @@ async function recordDelivery(matchId, customDelivery = null) {
     ? match.currentPlayers.nextBatterIndex
     : 2;
 
-  const innings = match.currentInnings;
   const overBefore = getCurrentOverIndex(match.legalBalls);
   const ballInOverBefore = (match.legalBalls % 6) + 1;
 
@@ -222,7 +472,7 @@ async function recordDelivery(matchId, customDelivery = null) {
 
   const nextLegalBalls = match.legalBalls + (isLegal ? 1 : 0);
   const nextScore = match.score + totalRuns;
-  const nextWickets = match.wickets + (wicket.isWicket ? 1 : 0);
+  const nextWickets = Math.min(10, match.wickets + (wicket.isWicket ? 1 : 0));
   const overText = formatOvers(nextLegalBalls);
   const displayLabel = getBallDisplayLabel({ runsOffBat, extras, wicket });
   const description = buildBallDescription({
@@ -234,12 +484,11 @@ async function recordDelivery(matchId, customDelivery = null) {
     totalRuns,
   });
 
-  // Allocate monotonically increasing seq based on latest persisted Ball or match.lastSeq
-  const latestBall = await Ball.findOne({ matchId }).sort({ seq: -1 }).select('seq').lean();
-  const highestSeq = Math.max(match.lastSeq || 0, latestBall ? latestBall.seq : 0);
-  const nextSeq = highestSeq + 1;
+  const expectedLastSeq = match.lastSeq || 0;
+  const nextSeq = expectedLastSeq + 1;
 
-  // STEP 1: Persist Ball FIRST before updating match snapshot or broadcasting
+  // STEP 1: Persist Ball FIRST before updating match snapshot or broadcasting.
+  // Unique (matchId, seq) index guarantees no duplicate sequence numbers across processes.
   const ballDoc = await Ball.create({
     matchId,
     seq: nextSeq,
@@ -261,7 +510,7 @@ async function recordDelivery(matchId, customDelivery = null) {
     description,
   });
 
-  // STEP 2: Update batting/bowling stats & match snapshot
+  // STEP 2: Compute updated batting/bowling stats & match snapshot in memory
   const batterStat = getOrCreateBatter(match, striker, innings);
   if (extras.wide === 0) {
     batterStat.balls += 1;
@@ -327,8 +576,8 @@ async function recordDelivery(matchId, customDelivery = null) {
   }
 
   // Check innings / match completion
-  const maxLegalBalls = (match.maxOvers || 20) * 6;
-  const targetChased = innings === 2 && match.target !== null && nextScore >= match.target;
+  const targetChased =
+    innings === 2 && match.target !== null && match.target !== undefined && nextScore >= match.target;
   const inningsEnded = nextWickets >= 10 || nextLegalBalls >= maxLegalBalls || targetChased;
 
   let inningsCompleted = null;
@@ -340,7 +589,7 @@ async function recordDelivery(matchId, customDelivery = null) {
       // Transition cleanly to 2nd innings
       match.target = nextScore + 1;
       match.currentInnings = 2;
-      match.battingTeam = battingKey === 'teamA' ? 'teamB' : 'teamA';
+      match.battingTeam = bowlingKey;
       match.score = 0;
       match.wickets = 0;
       match.legalBalls = 0;
@@ -371,20 +620,14 @@ async function recordDelivery(matchId, customDelivery = null) {
       match.status = 'completed';
       match.simulatorStatus = 'stopped';
       matchCompleted = true;
-      const teamA = match.teamA;
-      const teamB = match.teamB;
-      if (targetChased) {
-        const wicketsLeft = 10 - nextWickets;
-        const winner = match[battingKey].name;
-        const ballsLeft = maxLegalBalls - nextLegalBalls;
-        match.resultText = `${winner} won by ${wicketsLeft} wicket${wicketsLeft !== 1 ? 's' : ''} (${ballsLeft} ball${ballsLeft !== 1 ? 's' : ''} remaining)`;
-      } else if (teamA.score === teamB.score) {
-        match.resultText = 'Match Tied';
-      } else {
-        const winner = teamA.score > teamB.score ? teamA : teamB;
-        const margin = Math.abs(teamA.score - teamB.score);
-        match.resultText = `${winner.name} won by ${margin} run${margin !== 1 ? 's' : ''}`;
-      }
+      match.resultText = computeMatchResultText(
+        match,
+        battingKey,
+        nextWickets,
+        nextLegalBalls,
+        maxLegalBalls,
+        targetChased
+      );
     }
   }
 
@@ -395,18 +638,68 @@ async function recordDelivery(matchId, customDelivery = null) {
     nextBatterIndex,
   };
 
-  match.markModified('battingStats');
-  match.markModified('bowlingStats');
-  match.markModified('fallOfWickets');
-  match.markModified('teamA');
-  match.markModified('teamB');
-  match.markModified('currentPlayers');
+  // Validate schema BEFORE atomic conditional update so invalid payloads rollback cleanly
+  const updatePayload = {
+    status: match.status,
+    simulatorStatus: match.simulatorStatus,
+    currentInnings: match.currentInnings,
+    battingTeam: match.battingTeam,
+    score: match.score,
+    wickets: match.wickets,
+    legalBalls: match.legalBalls,
+    target: match.target,
+    resultText: match.resultText,
+    lastSeq: match.lastSeq,
+    lastBallAt: match.lastBallAt,
+    teamA: match.teamA,
+    teamB: match.teamB,
+    currentPlayers: match.currentPlayers,
+    battingStats: match.battingStats,
+    bowlingStats: match.bowlingStats,
+    fallOfWickets: match.fallOfWickets,
+  };
 
-  await match.save();
+  // STEP 3: Conditional atomic Match update (guards against concurrent races & over-limit writes)
+  const condition = {
+    _id: matchId,
+    status: { $ne: 'completed' },
+    currentInnings: innings,
+    lastSeq: expectedLastSeq,
+    legalBalls: { $lt: maxLegalBalls },
+    wickets: { $lt: 10 },
+  };
+  if (innings === 2 && match.target !== null && match.target !== undefined) {
+    condition.score = { $lt: match.target };
+  }
+
+  let updatedMatch;
+  try {
+    updatedMatch = await Match.findOneAndUpdate(
+      condition,
+      { $set: updatePayload },
+      { new: true, runValidators: true }
+    );
+  } catch (err) {
+    // Rollback Ball document so Ball and Match never diverge on write failure
+    await Ball.deleteOne({ _id: ballDoc._id }).catch(() => {});
+    throw err;
+  }
+
+  if (!updatedMatch) {
+    // Conditional update lost a race or innings was already completed; rollback orphan Ball
+    await Ball.deleteOne({ _id: ballDoc._id }).catch(() => {});
+    const fresh = await Match.findById(matchId);
+    return {
+      skipped: true,
+      rejected: true,
+      reason: 'Concurrent update conflict or innings already completed',
+      matchSnapshot: fresh ? fresh.toJSON() : null,
+    };
+  }
 
   return {
     ballEvent: formatBallEvent(ballDoc),
-    matchSnapshot: match.toJSON(),
+    matchSnapshot: updatedMatch.toJSON(),
     completedOver,
     completedOverInnings: innings,
     inningsCompleted,
@@ -414,8 +707,13 @@ async function recordDelivery(matchId, customDelivery = null) {
   };
 }
 
+async function recordDelivery(matchId, customDelivery = null) {
+  return withMatchLock(matchId, () => recordDeliveryInternal(matchId, customDelivery));
+}
+
 module.exports = {
   generateRandomDelivery,
   recordDelivery,
+  reconcileMatchSnapshot,
   formatBallEvent,
 };

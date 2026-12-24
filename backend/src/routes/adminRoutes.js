@@ -198,10 +198,12 @@ router.patch('/matches/:id', async (req, res, next) => {
       match.autoResetOnComplete = autoResetOnComplete;
     }
     if (status && ['upcoming', 'live', 'completed'].includes(status)) {
-      match.status = status;
-      if (status !== 'live' && simulatorService.isRunning(match._id)) {
+      if (status !== 'live') {
+        // Always serialize stop behind any pending start/reset before saving final status
         await simulatorService.stop(match._id);
+        match.simulatorStatus = 'stopped';
       }
+      match.status = status;
     }
 
     await match.save();
@@ -218,12 +220,8 @@ router.delete('/matches/:id', async (req, res, next) => {
     const match = await Match.findById(matchId);
     if (!match) throw new HttpError(404, 'Match not found');
 
-    // Stop any active simulator loop for this match first
-    if (simulatorService.isRunning(matchId)) {
-      await simulatorService.stop(matchId);
-    } else {
-      simulatorService.clearPendingReset(matchId);
-    }
+    // Always serialize stop behind any pending start/reset/auto-reset before deleting match data
+    await simulatorService.stop(matchId);
 
     await Promise.all([
       Ball.deleteMany({ matchId }),

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { useSearchParams, Link } from 'react-router-dom';
 import { AdminLayout } from '../layouts/AdminLayout';
 import { fetchMatches } from '../services/matchService';
@@ -22,6 +22,7 @@ export default function SimulatorControl() {
   const [intervalMs, setIntervalMs] = useState(3000);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const actionInFlightRef = useRef(false);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
@@ -81,6 +82,8 @@ export default function SimulatorControl() {
   };
 
   const runAction = async (action, overrides = {}) => {
+    if (actionInFlightRef.current || !matchId) return;
+    actionInFlightRef.current = true;
     setError('');
     setFeedback('');
     setBusy(true);
@@ -95,6 +98,7 @@ export default function SimulatorControl() {
     } catch (err) {
       setError(err.message || `Failed to ${action} simulator.`);
     } finally {
+      actionInFlightRef.current = false;
       setBusy(false);
     }
   };
@@ -527,11 +531,13 @@ export default function SimulatorControl() {
               </button>
               <button
                 type="button"
+                disabled={busy}
                 onClick={async () => {
+                  if (actionInFlightRef.current) return;
                   setConfirmStopOpen(false);
                   await runAction('stop');
                 }}
-                className="px-gutter-md py-2 rounded-DEFAULT bg-error text-on-error font-label text-label-md hover:opacity-90"
+                className="px-gutter-md py-2 rounded-DEFAULT bg-error text-on-error font-label text-label-md hover:opacity-90 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 Confirm Stop
               </button>
