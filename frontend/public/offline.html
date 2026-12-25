@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#22c55e" />
+    <title>Offline — Krikbuzz Live</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        background: #080d18;
+        color: #f8fafc;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 420px;
+        background: #0f172a;
+        border: 1px solid #334155;
+        border-radius: 0.75rem;
+        padding: 2rem;
+        text-align: center;
+      }
+      .badge {
+        display: inline-block;
+        padding: 0.25rem 0.75rem;
+        border-radius: 9999px;
+        background: #14532d;
+        color: #86efac;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+      h1 {
+        font-size: 1.375rem;
+        margin: 1rem 0 0.5rem;
+      }
+      p {
+        color: #94a3b8;
+        font-size: 0.925rem;
+        line-height: 1.5;
+        margin: 0 0 1.5rem;
+      }
+      button {
+        padding: 0.65rem 1.25rem;
+        border: 0;
+        border-radius: 0.5rem;
+        background: #22c55e;
+        color: #052e16;
+        font-weight: 600;
+        font-size: 0.925rem;
+        cursor: pointer;
+      }
+      button:hover {
+        opacity: 0.92;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <span class="badge">OFFLINE</span>
+      <h1>You are currently offline</h1>
+      <p>
+        Krikbuzz Live could not reach the server. Reconnect to the internet to resume live ball-by-ball updates.
+      </p>
+      <button type="button" onclick="window.location.reload()">Try Again</button>
+    </main>
+  </body>
+</html>

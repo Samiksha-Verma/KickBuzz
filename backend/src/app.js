@@ -6,6 +6,8 @@ const env = require('./config/env');
 const authRoutes = require('./routes/authRoutes');
 const matchRoutes = require('./routes/matchRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const pushRoutes = require('./routes/pushRoutes');
+const voiceRoutes = require('./routes/voiceRoutes');
 const { errorHandler } = require('./middleware/errorHandler');
 
 function createApp() {
@@ -36,6 +38,8 @@ function createApp() {
   app.use('/api/auth', authRoutes);
   app.use('/api/matches', matchRoutes);
   app.use('/api/admin', adminRoutes);
+  app.use('/api/push', pushRoutes);
+  app.use('/api/voice', voiceRoutes);
 
   // 404 handler for unknown API routes
   app.use('/api/*', (_req, res) => {

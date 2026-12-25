@@ -1,10 +1,16 @@
 import React from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation, useParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { loadScorecardSnapshot } from '../../utils/scorecardCache';
 
-export function ProtectedRoute({ children, requireAdmin = false }) {
-  const { isAuthenticated, isAdmin, loading } = useAuth();
+export function ProtectedRoute({
+  children,
+  requireAdmin = false,
+  allowOfflineCachedMatch = false,
+}) {
+  const { isAuthenticated, isAdmin, authOffline, hasOfflineSession, loading } = useAuth();
   const location = useLocation();
+  const params = useParams();
 
   if (loading) {
     return (
@@ -18,6 +24,18 @@ export function ProtectedRoute({ children, requireAdmin = false }) {
   }
 
   if (!isAuthenticated) {
+    // Allow viewing a previously cached public match scorecard offline
+    // for a session whose JWT could not be verified solely due to connectivity.
+    if (
+      allowOfflineCachedMatch &&
+      !requireAdmin &&
+      authOffline &&
+      hasOfflineSession &&
+      params.id &&
+      Boolean(loadScorecardSnapshot(params.id))
+    ) {
+      return children;
+    }
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 

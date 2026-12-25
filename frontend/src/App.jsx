@@ -39,7 +39,7 @@ export default function App() {
           <Route
             path="/matches/:id"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowOfflineCachedMatch>
                 <LiveMatch />
               </ProtectedRoute>
             }

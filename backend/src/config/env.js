@@ -17,6 +17,9 @@ const env = {
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || 'Admin@12345',
   REDIS_URL: (process.env.REDIS_URL || '').trim(),
   REDIS_CHANNEL_PREFIX: (process.env.REDIS_CHANNEL_PREFIX || 'krikbuzz').trim(),
+  VAPID_PUBLIC_KEY: (process.env.VAPID_PUBLIC_KEY || '').trim(),
+  VAPID_PRIVATE_KEY: (process.env.VAPID_PRIVATE_KEY || '').trim(),
+  VAPID_SUBJECT: (process.env.VAPID_SUBJECT || '').trim(),
 };
 
 module.exports = env;

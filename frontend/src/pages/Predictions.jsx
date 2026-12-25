@@ -112,10 +112,17 @@ export default function Predictions() {
         })()
       : null;
 
+  const activeCycle = match?.currentCycle || 1;
+  const currentCyclePredictions = predictions.filter(
+    (p) => (p.cycle || 1) === activeCycle
+  );
+
   const targetOver = nextEligibleOver !== null ? nextEligibleOver : Math.min(currentOverIndex, maxOvers - 1);
   const existingForTarget =
     nextEligibleOver !== null
-      ? predictions.find((p) => p.innings === currentInnings && p.over === nextEligibleOver)
+      ? currentCyclePredictions.find(
+          (p) => p.innings === currentInnings && p.over === nextEligibleOver
+        )
       : null;
   const isOverLocked =
     !match || match.status === 'completed' || nextEligibleOver === null;
@@ -158,8 +165,10 @@ export default function Predictions() {
 
   const myBoardEntry = leaderboard.find((r) => r.userId === user?.id);
   const totalPoints = myBoardEntry?.totalPoints || 0;
-  const exactCount = predictions.filter((p) => p.status === 'settled' && p.points === 10).length;
-  const totalCount = predictions.length;
+  const exactCount = currentCyclePredictions.filter(
+    (p) => p.status === 'settled' && p.points === 10
+  ).length;
+  const totalCount = currentCyclePredictions.length;
   const currentRank = myBoardEntry ? `#${myBoardEntry.rank}` : '—';
 
   const battingTeam = match?.battingTeam === 'teamB' ? match?.teamB : match?.teamA;
@@ -407,7 +416,7 @@ export default function Predictions() {
             </p>
           </div>
           <span className="font-label text-label-sm text-on-surface-variant">
-            {predictions.length} TOTAL
+            {currentCyclePredictions.length} TOTAL
           </span>
         </div>
 
@@ -423,14 +432,14 @@ export default function Predictions() {
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant">
-              {predictions.length === 0 ? (
+              {currentCyclePredictions.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-gutter-md py-8 text-center text-on-surface-variant font-body text-body-sm">
                     No predictions submitted yet. Select a bucket above for an upcoming over!
                   </td>
                 </tr>
               ) : (
-                predictions.map((p) => (
+                currentCyclePredictions.map((p) => (
                   <tr key={p.id}>
                     <td className="px-gutter-md py-3 font-mono text-mono-md text-on-surface tabular-nums">
                       Inn {p.innings} · Over {p.over + 1}

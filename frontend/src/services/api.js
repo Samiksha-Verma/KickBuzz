@@ -48,6 +48,7 @@ api.interceptors.response.use(
     const enriched = new Error(message);
     enriched.status = error.response?.status;
     enriched.data = error.response?.data;
+    enriched.code = error.code;
     return Promise.reject(enriched);
   }
 );

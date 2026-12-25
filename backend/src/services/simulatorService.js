@@ -9,6 +9,7 @@ const { recordDelivery } = require('./scoringService');
 const { lockPredictionsForOver, settleOver } = require('./predictionService');
 const { generateCommentaryAsync } = require('./commentaryService');
 const { getOrGenerateInningsSummary } = require('./summaryService');
+const { sendWicketNotificationAsync } = require('./pushNotificationService');
 const { matchSubscriptions } = require('../websocket/matchSubscriptions');
 
 const DEMO_MATCH_ID = 'demo';
@@ -129,6 +130,9 @@ class SimulatorService {
 
       // Trigger asynchronous, non-blocking Gemini commentary
       generateCommentaryAsync(ballEvent, matchSnapshot);
+
+      // Trigger asynchronous, non-blocking browser push notifications on genuine wickets
+      sendWicketNotificationAsync(ballEvent, matchSnapshot);
 
       if (matchCompleted) {
         const isDemo = matchId === DEMO_MATCH_ID;

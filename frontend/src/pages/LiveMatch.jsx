@@ -1,8 +1,10 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { FanLayout } from '../layouts/FanLayout';
 import { useMatchContext } from '../context/MatchContext';
+import { useAuth } from '../context/AuthContext';
 import { fetchMatch, fetchBalls, fetchCommentaries } from '../services/matchService';
+import { isConnectivityError } from '../utils/offlineStatus';
 import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
 import {
   formatOvers,
@@ -10,7 +12,19 @@ import {
   getBallBadgeClass,
   groupBallsByOver,
 } from '../utils/cricket';
+import {
+  saveScorecardSnapshot,
+  loadScorecardSnapshot,
+  formatCacheTimestamp,
+  mergeBallsMonotonic,
+} from '../utils/scorecardCache';
 import { IconCalendar, IconClock } from '../components/common/Icons';
+import {
+  isPushSupported,
+  fetchPushStatus,
+  subscribeToWicketAlerts,
+  unsubscribeFromWicketAlerts,
+} from '../services/pushService';
 
 function formatScheduledDateTime(iso) {
   if (!iso) return null;
@@ -45,7 +59,13 @@ function formatScheduledDateTime(iso) {
 
 export default function LiveMatch() {
   const { id: paramId } = useParams();
-  const { activeMatchId, setSelectedMatchId } = useMatchContext();
+  const {
+    activeMatchId,
+    setSelectedMatchId,
+    serverUnavailable: matchServerUnavailable,
+    refreshMatches,
+  } = useMatchContext();
+  const { authOffline, reverifyAuth } = useAuth();
   const matchId = paramId || activeMatchId || 'demo';
 
   useEffect(() => {
@@ -58,12 +78,89 @@ export default function LiveMatch() {
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [isOffline, setIsOffline] = useState(
+    () => (typeof navigator !== 'undefined' ? !navigator.onLine : false)
+  );
+  const [serverUnavailable, setServerUnavailable] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState(null);
+  const [cachedInfo, setCachedInfo] = useState({ usingCache: false, savedAt: null });
+  const latestStateRef = useRef({ match: null, balls: [], commentaries: {} });
+  const hadLiveConnectionRef = useRef(false);
+  const recoveryStateRef = useRef({ offline: false, usingCache: false, authOffline: false });
+  const [pushState, setPushState] = useState({
+    supported: isPushSupported(),
+    configured: false,
+    subscribed: false,
+    busy: false,
+    message: '',
+  });
 
-  // Load initial snapshot + persisted balls + commentaries
   useEffect(() => {
     let active = true;
-    async function load() {
-      setLoading(true);
+    if (!isPushSupported()) return undefined;
+    fetchPushStatus()
+      .then((res) => {
+        if (!active) return;
+        setPushState((prev) => ({
+          ...prev,
+          configured: Boolean(res?.configured),
+          subscribed: Boolean(res?.subscribed),
+        }));
+      })
+      .catch(() => {
+        // User may not have push configured or token may be pending; keep control safe
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleToggleWicketAlerts = async () => {
+    if (pushState.busy) return;
+    if (!pushState.supported) {
+      setPushState((prev) => ({
+        ...prev,
+        message: 'Browser does not support push notifications.',
+      }));
+      return;
+    }
+    setPushState((prev) => ({ ...prev, busy: true, message: '' }));
+    try {
+      if (pushState.subscribed) {
+        await unsubscribeFromWicketAlerts();
+        setPushState((prev) => ({
+          ...prev,
+          subscribed: false,
+          message: 'Wicket alerts turned off.',
+        }));
+      } else {
+        await subscribeToWicketAlerts();
+        setPushState((prev) => ({
+          ...prev,
+          configured: true,
+          subscribed: true,
+          message: 'Wicket alerts enabled.',
+        }));
+      }
+    } catch (err) {
+      setPushState((prev) => ({
+        ...prev,
+        message: err.message || 'Could not update wicket alert settings.',
+      }));
+    } finally {
+      setPushState((prev) => ({ ...prev, busy: false }));
+    }
+  };
+
+  useEffect(() => {
+    latestStateRef.current = { match, balls, commentaries };
+  }, [match, balls, commentaries]);
+
+  const loadMatchData = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!silent) {
+        setLoading(true);
+      }
       setError('');
       try {
         const [m, bList, cList] = await Promise.all([
@@ -71,25 +168,139 @@ export default function LiveMatch() {
           fetchBalls(matchId, 0),
           fetchCommentaries(matchId).catch(() => []),
         ]);
-        if (!active) return;
-        setMatch(m);
-        setBalls(bList);
         const cmap = {};
         cList.forEach((c) => {
           cmap[c.seq] = { text: c.text, source: c.source };
         });
-        setCommentaries(cmap);
+
+        const now = Date.now();
+        setMatch((prev) => {
+          if (!prev || prev.id !== m.id) return m;
+          // Never overwrite newer live state with an older snapshot
+          if ((m.lastSeq || 0) < (prev.lastSeq || 0) && m.lastSeq !== 0) return prev;
+          return m;
+        });
+        setBalls((prev) => {
+          if (m.lastSeq === 0) return bList;
+          return mergeBallsMonotonic(prev, bList);
+        });
+        setCommentaries((prev) => (m.lastSeq === 0 ? cmap : { ...prev, ...cmap }));
+        setIsOffline(typeof navigator !== 'undefined' ? !navigator.onLine : false);
+        setServerUnavailable(false);
+        setLastUpdatedAt(now);
+        setCachedInfo({ usingCache: false, savedAt: null });
+        hadLiveConnectionRef.current = true;
+        saveScorecardSnapshot(matchId, { match: m, balls: bList, commentaries: cmap });
+        if (recoveryStateRef.current.authOffline) {
+          reverifyAuth();
+        }
       } catch (err) {
-        if (active) setError(err.message || 'Failed to load match.');
+        const connectivityFailure = isConnectivityError(err);
+        if (connectivityFailure) {
+          setServerUnavailable(true);
+        }
+        const cached = loadScorecardSnapshot(matchId);
+        if (cached) {
+          setMatch((prev) => {
+            if (prev && prev.id === matchId && (prev.lastSeq || 0) > (cached.lastSeq || 0)) {
+              return prev;
+            }
+            return cached.match;
+          });
+          setBalls((prev) =>
+            prev.length > 0 && latestStateRef.current.match?.id === matchId
+              ? mergeBallsMonotonic(cached.balls, prev)
+              : cached.balls
+          );
+          setCommentaries((prev) => ({ ...(cached.commentaries || {}), ...prev }));
+          setCachedInfo({ usingCache: true, savedAt: cached.savedAt });
+          setLastUpdatedAt((prev) => (prev && prev > cached.savedAt ? prev : cached.savedAt));
+          if (typeof navigator !== 'undefined' && !navigator.onLine) {
+            setIsOffline(true);
+          }
+          setError('');
+        } else {
+          setError(err.message || 'Failed to load match.');
+        }
       } finally {
-        if (active) setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
-    }
-    load();
-    return () => {
-      active = false;
+    },
+    [matchId, reverifyAuth]
+  );
+
+  // Track latest connectivity flags for event/WS callbacks without re-subscribing
+  useEffect(() => {
+    recoveryStateRef.current = {
+      offline: isOffline || serverUnavailable,
+      usingCache: cachedInfo.usingCache,
+      authOffline,
     };
-  }, [matchId]);
+  }, [isOffline, serverUnavailable, cachedInfo.usingCache, authOffline]);
+
+  // Load initial snapshot + persisted balls + commentaries (with offline cache fallback)
+  useEffect(() => {
+    setMatch(null);
+    setBalls([]);
+    setCommentaries({});
+    setCachedInfo({ usingCache: false, savedAt: null });
+    setLastUpdatedAt(null);
+    setServerUnavailable(false);
+    hadLiveConnectionRef.current = false;
+    loadMatchData({ silent: false });
+  }, [loadMatchData]);
+
+  // React to MatchContext polling connectivity status (works on localhost when backend stops)
+  useEffect(() => {
+    if (matchServerUnavailable) {
+      setServerUnavailable(true);
+    } else if (
+      recoveryStateRef.current.offline ||
+      recoveryStateRef.current.usingCache ||
+      recoveryStateRef.current.authOffline
+    ) {
+      loadMatchData({ silent: true });
+    }
+  }, [matchServerUnavailable, loadMatchData]);
+
+  // Listen to browser online/offline transitions; only clear offline banner after API confirms
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const handleOffline = () => setIsOffline(true);
+    const handleOnline = () => {
+      loadMatchData({ silent: true });
+      refreshMatches();
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [loadMatchData, refreshMatches]);
+
+  // Persist bounded local snapshot periodically whenever live updates advance
+  const commentaryCount = Object.keys(commentaries).length;
+  useEffect(() => {
+    if (!match || match.id !== matchId || cachedInfo.usingCache || serverUnavailable || isOffline) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      saveScorecardSnapshot(matchId, latestStateRef.current);
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [
+    matchId,
+    match?.lastSeq,
+    match?.score,
+    match?.wickets,
+    commentaryCount,
+    cachedInfo.usingCache,
+    serverUnavailable,
+    isOffline,
+  ]);
 
   const handleBall = useCallback((ballEvent) => {
     setBalls((prev) => {
@@ -97,6 +308,7 @@ export default function LiveMatch() {
       const next = [...prev, ballEvent].sort((a, b) => a.seq - b.seq);
       return next;
     });
+    setLastUpdatedAt(Date.now());
   }, []);
 
   const handleCommentary = useCallback((c) => {
@@ -110,6 +322,7 @@ export default function LiveMatch() {
   const handleMatchState = useCallback((snapshot) => {
     if (!snapshot) return;
     setMatch(snapshot);
+    setLastUpdatedAt(Date.now());
     if (snapshot.lastSeq === 0) {
       setBalls([]);
       setCommentaries({});
@@ -122,6 +335,22 @@ export default function LiveMatch() {
     onMatchState: handleMatchState,
     enabled: !loading && !error,
   });
+
+  // Detect live backend disconnect/reconnect immediately via WebSocket lifecycle
+  useEffect(() => {
+    if (wsStatus === 'connected') {
+      const wasUnavailable =
+        recoveryStateRef.current.offline ||
+        recoveryStateRef.current.usingCache ||
+        recoveryStateRef.current.authOffline;
+      hadLiveConnectionRef.current = true;
+      if (wasUnavailable) {
+        loadMatchData({ silent: true });
+      }
+    } else if (wsStatus === 'reconnecting' && hadLiveConnectionRef.current) {
+      setServerUnavailable(true);
+    }
+  }, [wsStatus, loadMatchData]);
 
   // Sync REST-loaded balls into WS deduplication cursor
   useEffect(() => {
@@ -187,21 +416,58 @@ export default function LiveMatch() {
   const isUpcoming = match?.status === 'upcoming';
   const scheduleInfo = isUpcoming ? formatScheduledDateTime(match?.scheduledAt) : null;
 
-  const wsBadgeColor =
-    wsStatus === 'connected'
-      ? 'text-primary'
-      : wsStatus === 'reconnecting'
-      ? 'text-secondary'
-      : 'text-on-surface-variant';
-  const wsDotColor =
-    wsStatus === 'connected'
-      ? 'bg-primary'
-      : wsStatus === 'reconnecting'
-      ? 'bg-secondary animate-pulse'
-      : 'bg-on-surface-variant';
+  const showOfflineBanner = isOffline || serverUnavailable || cachedInfo.usingCache;
+  const displayLastUpdated = cachedInfo.savedAt || lastUpdatedAt;
+
+  const wsBadgeColor = showOfflineBanner
+    ? 'text-secondary'
+    : wsStatus === 'connected'
+    ? 'text-primary'
+    : wsStatus === 'reconnecting'
+    ? 'text-secondary'
+    : 'text-on-surface-variant';
+  const wsDotColor = showOfflineBanner
+    ? 'bg-secondary animate-pulse'
+    : wsStatus === 'connected'
+    ? 'bg-primary'
+    : wsStatus === 'reconnecting'
+    ? 'bg-secondary animate-pulse'
+    : 'bg-on-surface-variant';
 
   return (
     <FanLayout title="Live Match Centre">
+      {showOfflineBanner && (
+        <div
+          role="status"
+          className="bg-secondary-container/35 border border-secondary/50 text-on-surface rounded-md px-gutter-md py-2.5 font-body text-body-sm flex flex-wrap items-center justify-between gap-gutter-sm"
+        >
+          <span>
+            <strong className="font-label text-secondary">OFFLINE / SERVER UNAVAILABLE</strong> ·{' '}
+            {cachedInfo.usingCache
+              ? `Showing cached scorecard${
+                  displayLastUpdated
+                    ? ` (last updated ${formatCacheTimestamp(displayLastUpdated)})`
+                    : ''
+                } — data may be stale.`
+              : `Backend connection lost${
+                  displayLastUpdated
+                    ? ` (last updated ${formatCacheTimestamp(displayLastUpdated)})`
+                    : ''
+                } — showing last loaded scorecard (data may be stale). Updates resume automatically when back online.`}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              loadMatchData({ silent: true });
+              refreshMatches();
+            }}
+            className="px-2.5 py-1 rounded-DEFAULT border border-secondary text-secondary font-label text-label-sm hover:opacity-90 shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -249,7 +515,7 @@ export default function LiveMatch() {
                   {match.format} · {match.venue}
                 </span>
               </div>
-              <div className="flex items-center gap-gutter-sm">
+                <div className="flex flex-wrap items-center gap-gutter-sm">
                 {!isUpcoming && (
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-surface-container-high border border-outline font-mono text-mono-sm text-on-surface-variant tabular-nums">
                     {match.target ? (
@@ -262,6 +528,23 @@ export default function LiveMatch() {
                     )}
                   </span>
                 )}
+                <button
+                  type="button"
+                  disabled={pushState.busy}
+                  aria-pressed={pushState.subscribed}
+                  onClick={handleToggleWicketAlerts}
+                  className={`px-3 py-1 rounded-full font-label text-label-sm border transition-opacity whitespace-nowrap disabled:opacity-50 ${
+                    pushState.subscribed
+                      ? 'bg-primary-container border-primary/50 text-on-primary-container'
+                      : 'bg-surface-container-high border-outline text-on-surface-variant hover:text-on-surface'
+                  }`}
+                >
+                  {pushState.busy
+                    ? 'Updating...'
+                    : pushState.subscribed
+                    ? 'Wicket Alerts: ON'
+                    : 'Wicket Alerts: OFF'}
+                </button>
                 <Link
                   to="/predictions"
                   className="px-3 py-1 rounded-full bg-secondary-container text-on-secondary-container font-label text-label-sm hover:opacity-90"
@@ -270,6 +553,12 @@ export default function LiveMatch() {
                 </Link>
               </div>
             </div>
+
+            {pushState.message && (
+              <p role="status" className="font-body text-body-sm text-on-surface-variant">
+                {pushState.message}
+              </p>
+            )}
 
             {isUpcoming && scheduleInfo && (
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm bg-secondary-container/25 border border-secondary/40 rounded-DEFAULT px-gutter-md py-gutter-sm">
@@ -622,7 +911,9 @@ export default function LiveMatch() {
                   <span className={`inline-flex items-center gap-1.5 font-label text-label-sm ${wsBadgeColor}`}>
                     <span className={`w-2 h-2 rounded-full ${wsDotColor}`} />
                     <span>
-                      {wsStatus === 'connected'
+                      {showOfflineBanner
+                        ? 'Server Unavailable'
+                        : wsStatus === 'connected'
                         ? 'Live Feed Connected'
                         : wsStatus === 'reconnecting'
                         ? 'Reconnecting...'

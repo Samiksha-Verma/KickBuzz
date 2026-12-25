@@ -85,7 +85,71 @@ async function generateText(prompt, { timeoutMs = 8000, temperature = 0.2, syste
   }
 }
 
+async function generateFromAudio({
+  audioBase64,
+  mimeType,
+  prompt,
+  timeoutMs = 15000,
+  temperature = 0,
+} = {}) {
+  const client = getClient();
+  if (!client) {
+    throw new Error('GEMINI_NOT_CONFIGURED');
+  }
+  if (isTemporarilyRateLimited()) {
+    throw new Error('GEMINI_QUOTA_COOLDOWN');
+  }
+
+  let timer;
+  const timeoutPromise = new Promise((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('GEMINI_TIMEOUT')), timeoutMs);
+  });
+
+  try {
+    const response = await Promise.race([
+      client.models.generateContent({
+        model: env.GEMINI_MODEL,
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: audioBase64,
+                },
+              },
+              { text: prompt },
+            ],
+          },
+        ],
+        config: { temperature },
+      }),
+      timeoutPromise,
+    ]);
+    const text =
+      typeof response?.text === 'string'
+        ? response.text.trim()
+        : response?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+    if (!text) {
+      throw new Error('GEMINI_EMPTY_RESPONSE');
+    }
+    return text;
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (err?.status === 429 || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('"code":429')) {
+      const isDaily = msg.includes('PerDay');
+      quotaCooldownUntil = Date.now() + (isDaily ? 5 * 60_000 : 60_000);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 module.exports = {
   isConfigured,
+  isTemporarilyRateLimited,
   generateText,
+  generateFromAudio,
 };

@@ -223,3 +223,19 @@ export const IconLogout = ({ className }) => (
     <line x1="21" x2="9" y1="12" y2="12" />
   </svg>
 );
+
+export const IconMic = ({ className }) => (
+  <svg {...svgProps(className)}>
+    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+    <line x1="12" x2="12" y1="19" y2="22" />
+  </svg>
+);
+
+export const IconVolume = ({ className }) => (
+  <svg {...svgProps(className)}>
+    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+    <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+    <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+  </svg>
+);

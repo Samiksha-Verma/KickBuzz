@@ -224,10 +224,22 @@ async function settleOver(matchId, innings, over, cycle = null) {
 }
 
 /**
- * Get all predictions for a given user & match.
+ * Get predictions for a given user & match scoped to the active cycle
+ * (or an explicitly supplied cycle). Preserves exact response shape.
  */
-async function getUserPredictions(matchId, userId) {
-  const preds = await Prediction.find({ matchId, userId })
+async function getUserPredictions(matchId, userId, cycle = null) {
+  let effectiveCycle = cycle;
+  if (effectiveCycle === null || effectiveCycle === undefined) {
+    const match = await Match.findById(matchId).select('currentCycle').lean();
+    if (!match) return [];
+    effectiveCycle = match.currentCycle || 1;
+  }
+
+  const preds = await Prediction.find({
+    matchId,
+    userId,
+    ...buildCycleFilter(effectiveCycle),
+  })
     .sort({ innings: -1, over: -1 })
     .lean();
   return preds.map((p) => ({

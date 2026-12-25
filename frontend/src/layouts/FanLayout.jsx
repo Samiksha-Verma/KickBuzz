@@ -19,7 +19,8 @@ import {
 } from '../components/common/Icons';
 
 export function FanLayout({ title = 'Match Dashboard', children }) {
-  const { user, isAdmin, logout } = useAuth();
+  const { user, offlineUser, isAdmin, logout } = useAuth();
+  const displayUser = user || offlineUser;
   const { matches, activeMatchId, liveMatches, setSelectedMatchId } = useMatchContext();
   const navigate = useNavigate();
   const location = useLocation();
@@ -137,11 +138,11 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
           </button>
           <div className="flex items-center gap-gutter-sm pl-gutter-sm border-l border-outline-variant">
             <div className="w-8 h-8 rounded-full bg-primary-container text-on-primary-container font-label text-label-md flex items-center justify-center shrink-0">
-              {getInitials(user?.name || 'Fan')}
+              {getInitials(displayUser?.name || 'Fan')}
             </div>
             <div className="hidden sm:flex flex-col">
               <span className="font-label text-label-md text-on-surface leading-tight">
-                {user?.name || 'Fan'}
+                {displayUser?.name || 'Fan'}
               </span>
               <span className="font-mono text-mono-sm text-primary tabular-nums leading-tight">
                 {userPoints} pts
