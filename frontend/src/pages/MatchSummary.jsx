@@ -105,7 +105,7 @@ export default function MatchSummary() {
               aria-label="Select match"
               value={matchId}
               onChange={(e) => handleMatchChange(e.target.value)}
-              className="px-3 py-1.5 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-sm focus:outline-none focus:border-primary"
+              className="px-3 py-1.5 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
             >
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>

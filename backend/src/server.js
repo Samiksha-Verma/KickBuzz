@@ -14,12 +14,16 @@ async function startServer() {
   // Idempotent seed ensures Admin account & 'demo' match exist
   await seedDatabase({ silent: false });
 
-  // Start automatic scheduled match launcher
+  // Mandatory always-live demo match bootstrap (idempotent, recovers from stopped/completed/paused/upcoming)
+  await simulatorService.ensureDemoRunning();
+
+  // Start automatic scheduled match launcher (also acts as demo self-healing watchdog)
   schedulerService.start(5000);
 
-  // Resume any match that was actively running before server restart (never start future-scheduled matches)
+  // Resume any other match that was actively running before server restart (never start future-scheduled matches)
   const Match = require('./models/Match');
   const interruptedMatches = await Match.find({
+    _id: { $ne: 'demo' },
     status: 'live',
     simulatorStatus: 'running',
     $or: [{ scheduledAt: null }, { scheduledAt: { $lte: new Date() } }],

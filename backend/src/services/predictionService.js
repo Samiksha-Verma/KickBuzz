@@ -9,6 +9,14 @@ const {
   calculatePredictionPoints,
 } = require('../utils/cricket');
 
+function buildCycleFilter(cycle = 1) {
+  const safe = Math.max(1, Number(cycle) || 1);
+  if (safe === 1) {
+    return { $or: [{ cycle: 1 }, { cycle: { $exists: false } }] };
+  }
+  return { cycle: safe };
+}
+
 /**
  * Compute the single next eligible over window for a match.
  * Rules:
@@ -45,6 +53,7 @@ async function getPredictionWindow(matchOrId) {
     matchId,
     innings: currentInnings,
     over: currentOver,
+    ...buildCycleFilter(match.currentCycle || 1),
   });
   const currentOverStarted =
     Boolean(hasBallInCurrentOver) || (match.legalBalls || 0) > currentOver * 6;
@@ -122,10 +131,12 @@ async function submitPrediction({ matchId, userId, innings, over, bucket }) {
     );
   }
 
+  const currentCycle = match.currentCycle || 1;
   try {
     const prediction = await Prediction.create({
       matchId,
       userId,
+      cycle: currentCycle,
       innings: cleanInnings,
       over: cleanOver,
       bucket: cleanBucket,
@@ -146,9 +157,11 @@ async function submitPrediction({ matchId, userId, innings, over, bucket }) {
 /**
  * Lock all open predictions for an over as soon as its first ball is bowled.
  */
-async function lockPredictionsForOver(matchId, innings, over) {
+async function lockPredictionsForOver(matchId, innings, over, cycle = null) {
+  const effectiveCycle =
+    cycle || (await Match.findById(matchId).select('currentCycle').lean())?.currentCycle || 1;
   await Prediction.updateMany(
-    { matchId, innings, over, status: 'open' },
+    { matchId, innings, over, status: 'open', ...buildCycleFilter(effectiveCycle) },
     { $set: { status: 'locked' } }
   );
 }
@@ -159,8 +172,11 @@ async function lockPredictionsForOver(matchId, innings, over) {
  * maps to bucket ('0-5', '6-10', '11+'), and awards 10 / 3 / 0 points.
  * Only transitions non-settled predictions so points can never be awarded twice.
  */
-async function settleOver(matchId, innings, over) {
-  const balls = await Ball.find({ matchId, innings, over }).lean();
+async function settleOver(matchId, innings, over, cycle = null) {
+  const effectiveCycle =
+    cycle || (await Match.findById(matchId).select('currentCycle').lean())?.currentCycle || 1;
+  const cycleFilter = buildCycleFilter(effectiveCycle);
+  const balls = await Ball.find({ matchId, innings, over, ...cycleFilter }).lean();
   const legalCount = balls.filter((b) => b.isLegal).length;
 
   // Do not settle an incomplete over unless policy explicitly specifies otherwise
@@ -176,6 +192,7 @@ async function settleOver(matchId, innings, over) {
     innings,
     over,
     status: { $ne: 'settled' },
+    ...cycleFilter,
   });
 
   if (unsettled.length === 0) {

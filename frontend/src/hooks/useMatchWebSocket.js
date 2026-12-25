@@ -71,6 +71,14 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
           return;
         }
 
+        if (payload.type === 'connected' && payload.cursorReset) {
+          // Server reported stale cursor (e.g., manual reset of an ordinary match)
+          lastSeqRef.current = typeof payload.highWaterSeq === 'number' ? payload.highWaterSeq : 0;
+          seenSeqsRef.current = new Set();
+          setLastSeq(lastSeqRef.current);
+          return;
+        }
+
         if (payload.type === 'ball') {
           if (typeof payload.seq === 'number') {
             if (seenSeqsRef.current.has(payload.seq)) {

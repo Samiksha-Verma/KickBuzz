@@ -238,6 +238,33 @@ function asksHistoricalQuestion(q) {
   );
 }
 
+function asksUnsupportedExternalStat(text, allMatches = []) {
+  const q = String(text || '');
+  // Never block queries explicitly asking about stored/database records
+  if (/\b(stored\s+match(?:es)?|stored\s+data|stored\s+scorecard|in\s+the\s+database|among\s+all\s+stored|across\s+all\s+stored)\b/i.test(q)) {
+    return false;
+  }
+  // Career, format-average, historical-tournament, or external-player stat queries not stored in match DB
+  const externalStatPattern =
+    /\b(career|all[-\s]?time|lifetime|batting\s+average|batting\s+avg|bowling\s+average|bowling\s+avg|test\s+average|odi\s+average|t20i?\s+average|test\s+batting|odi\s+batting|test\s+bowling|odi\s+bowling|test\s+centur(?:y|ies)|odi\s+centur(?:y|ies)|test\s+wickets|odi\s+wickets|test\s+runs|odi\s+runs|world\s+cup|icc\s+ranking|ipl\s+(?:winner|trophy|champion))\b/i;
+  if (externalStatPattern.test(q)) {
+    return true;
+  }
+  // Year-specific historical queries referencing a 4-digit year not present in any stored match
+  const yearMatches = q.match(/\b(1[89]\d{2}|20\d{2})\b/g);
+  if (yearMatches && yearMatches.length > 0) {
+    const storedYears = new Set(
+      allMatches
+        .filter((m) => m.scheduledAt)
+        .map((m) => String(new Date(m.scheduledAt).getFullYear()))
+    );
+    if (yearMatches.some((y) => !storedYears.has(y))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function asksFollowUp(q) {
   return /^(and|aur|what\s+about|how\s+about|uska|uski|uske|usmein|that\s+innings|that\s+match|previous\s+over|last\s+over|and\s+the|who\s+scored\s+that|what\s+happened\s+next|next|same\s+match|in\s+that)\b/i.test(
     q.trim()
@@ -726,7 +753,12 @@ function answerSingleMatchFallback(question, ctx, lang) {
     return `${b.name} top-scored with ${b.runs}${b.isOut ? '' : '*'} off ${b.balls} balls (${b.fours}x4, ${b.sixes}x6, SR ${b.strikeRate}) in ${ctx.name}.`;
   }
 
-  if (/batting|striker|crease|khel\s+raha/.test(q) && ctx.status === 'live' && ctx.currentPlayers?.striker) {
+  if (
+    !/\b(average|avg|career|century|centuries|hundreds|fifties|ranking|stats?|statistics|history|historical|record|records)\b/.test(q) &&
+    /\b(who(?:'s|\s+is|\s+are)?\s+(?:currently\s+)?batting|kaun\s+(?:batting|khel)(?:\s+kar)?\s+rah[aei]|abhi\s+batting|batting\s+kar\s+rah[aei]|currently\s+batting|current\s+batters?|on\s+strike|striker|non[-\s]?striker|crease|batting\s+pair|batting\s+team|which\s+team\s+is\s+batting|khel\s+rah[aei])\b/.test(q) &&
+    ctx.status === 'live' &&
+    ctx.currentPlayers?.striker
+  ) {
     const cp = ctx.currentPlayers;
     return lang === 'hinglish'
       ? `${ctx.name} mein abhi ${cp.striker} (striker) aur ${cp.nonStriker || 'partner'} batting kar rahe hain; ${cp.bowler || 'bowler'} bowling kar raha hai.`
@@ -908,6 +940,36 @@ async function askMatch(matchId, question, options = {}) {
   const isGeneralCricket = asksGeneralCricketKnowledge(cleanQ);
   const queryMatches = resolveMatchesFromQuery(cleanQ, allMatches);
   const isFollowUpQ = asksFollowUp(cleanQ);
+
+  // Reject clearly out-of-DB career/average/historical-year questions directly
+  // so they never attach an unrelated live match or leak current batters on fallback.
+  if (asksUnsupportedExternalStat(cleanQ, allMatches)) {
+    const refusal = getUnavailableMsg(lang);
+    await saveTurn({
+      userId,
+      conversationKey: effectiveKey,
+      role: 'user',
+      text: cleanQ,
+      intent: 'unsupported_stat',
+      resolvedMatchIds: [],
+      language: lang,
+    });
+    await saveTurn({
+      userId,
+      conversationKey: effectiveKey,
+      role: 'assistant',
+      text: refusal,
+      intent: 'unsupported_stat',
+      resolvedMatchIds: [],
+      language: lang,
+    });
+    return {
+      answer: refusal,
+      intent: 'unsupported_stat',
+      resolvedMatchIds: [],
+      language: lang,
+    };
+  }
 
   if (isGeneralCricket && queryMatches.length === 0) {
     let answer = getGeneralCricketFallback(cleanQ, lang);

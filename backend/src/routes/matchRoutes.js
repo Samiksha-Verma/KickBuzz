@@ -286,13 +286,28 @@ router.post('/:id/simulate', authenticate, authorizeAdmin, async (req, res, next
 
     let result;
     if (action === 'start' || action === 'resume') {
-      result = await simulatorService.start(matchId, { intervalMs, autoResetOnComplete });
-    } else if (action === 'pause') {
-      result = await simulatorService.pause(matchId);
-    } else if (action === 'stop') {
-      result = await simulatorService.stop(matchId);
+      result =
+        matchId === 'demo'
+          ? await simulatorService.ensureDemoRunning({ intervalMs })
+          : await simulatorService.start(matchId, { intervalMs, autoResetOnComplete });
+    } else if (action === 'pause' || action === 'stop') {
+      if (matchId === 'demo') {
+        throw new HttpError(
+          403,
+          'The mandatory always-live demo match simulator cannot be paused or stopped.'
+        );
+      }
+      result =
+        action === 'pause'
+          ? await simulatorService.pause(matchId)
+          : await simulatorService.stop(matchId);
     } else if (action === 'reset') {
-      result = await simulatorService.reset(matchId);
+      if (matchId === 'demo') {
+        result = await simulatorService.reset(matchId, { preserveHistory: true });
+        await simulatorService.ensureDemoRunning({ intervalMs });
+      } else {
+        result = await simulatorService.reset(matchId);
+      }
     } else {
       throw new HttpError(400, 'Invalid simulator action. Allowed: start, pause, resume, stop, reset');
     }

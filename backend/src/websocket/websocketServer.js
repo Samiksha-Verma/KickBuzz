@@ -45,7 +45,7 @@ function attachWebSocketServer(httpServer) {
         return;
       }
 
-      const match = await Match.findById(matchId).select('_id lastSeq score wickets legalBalls status currentInnings simulatorStatus target resultText teamA teamB battingTeam').lean();
+      const match = await Match.findById(matchId).select('_id lastSeq currentCycle score wickets legalBalls status currentInnings simulatorStatus target resultText teamA teamB battingTeam').lean();
       if (!match) {
         ws.close(1008, 'Match not found');
         return;
@@ -81,14 +81,19 @@ function attachWebSocketServer(httpServer) {
 
       // Send current match metadata snapshot (informational)
       if (ws.readyState === 1) {
-        ws.send(
-          JSON.stringify({
-            type: 'connected',
-            matchId,
-            since,
-            highWaterSeq,
-          })
-        );
+        const connectedPayload = {
+          type: 'connected',
+          matchId,
+          since,
+          highWaterSeq,
+          currentCycle: match.currentCycle || 1,
+        };
+        if (since > highWaterSeq) {
+          // Stale client cursor (e.g., manual reset of an ordinary match); realign safely
+          connectedPayload.cursorReset = true;
+          clientState.lastSentSeq = highWaterSeq;
+        }
+        ws.send(JSON.stringify(connectedPayload));
       }
 
       // STEP 3: Replay persisted events where since < seq <= H

@@ -155,8 +155,27 @@ export default function AdminOverview() {
                       ID: <span className="font-mono">{m.id}</span> · {m.format} · {m.venue}
                     </p>
                   </td>
-                  <td className="px-gutter-md py-3 font-mono text-mono-md text-on-surface tabular-nums">
-                    {m.score}/{m.wickets} ({formatOvers(m.legalBalls)} ov)
+                  <td className="px-gutter-md py-3">
+                    {m.status === 'upcoming' ? (
+                      <span className="font-body text-body-sm text-on-surface-variant">
+                        Yet to start
+                      </span>
+                    ) : (
+                      <div className="flex flex-col">
+                        <span className="font-mono text-mono-md text-on-surface tabular-nums">
+                          {m.score}/{m.wickets} ({formatOvers(m.legalBalls)} ov)
+                        </span>
+                        <span className="font-body text-body-sm text-on-surface-variant">
+                          Innings {m.currentInnings || 1}
+                          {m.status === 'live'
+                            ? ` · ${m.battingTeam === 'teamB' ? m.teamB?.shortName : m.teamA?.shortName} batting`
+                            : m.resultText
+                            ? ` · ${m.resultText}`
+                            : ''}
+                          {m.currentCycle > 1 ? ` · Cycle #${m.currentCycle}` : ''}
+                        </span>
+                      </div>
+                    )}
                   </td>
                   <td className="px-gutter-md py-3">
                     {(() => {

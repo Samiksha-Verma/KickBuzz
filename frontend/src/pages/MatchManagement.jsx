@@ -434,7 +434,7 @@ export default function MatchManagement() {
                     value={form.teamAName}
                     onChange={(e) => setForm({ ...form, teamAName: e.target.value })}
                     placeholder="e.g. India"
-                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                 </label>
                 <label className="flex flex-col gap-1.5">
@@ -444,7 +444,7 @@ export default function MatchManagement() {
                     value={form.teamBName}
                     onChange={(e) => setForm({ ...form, teamBName: e.target.value })}
                     placeholder="e.g. Australia"
-                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                 </label>
               </div>
@@ -455,7 +455,7 @@ export default function MatchManagement() {
                   <select
                     value={form.format}
                     onChange={(e) => setForm({ ...form, format: e.target.value })}
-                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   >
                     <option value="T20I">T20I</option>
                     <option value="ODI">ODI</option>
@@ -469,7 +469,7 @@ export default function MatchManagement() {
                     value={form.status}
                     disabled={editingId && form.status === 'live'}
                     onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary disabled:opacity-70"
+                    className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary disabled:opacity-70"
                   >
                     {editingId && form.status === 'live' ? (
                       <option value="live">Live (managed by simulator)</option>
@@ -491,7 +491,7 @@ export default function MatchManagement() {
                   type="datetime-local"
                   value={form.scheduledAt}
                   onChange={(e) => setForm({ ...form, scheduledAt: e.target.value })}
-                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                 />
                 <span className="font-body text-body-sm text-on-surface-variant">
                   If status is Upcoming and auto-start is enabled, the simulator starts automatically at this time.
@@ -504,7 +504,7 @@ export default function MatchManagement() {
                   value={form.venue}
                   onChange={(e) => setForm({ ...form, venue: e.target.value })}
                   placeholder="e.g. Melbourne Cricket Ground"
-                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus:outline-none focus:border-primary"
+                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                 />
               </label>
 

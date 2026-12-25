@@ -131,8 +131,13 @@ export default function LiveMatch() {
   }, [balls, registerSeq]);
 
   const currentInnings = match?.currentInnings || 1;
-  const recentOvers = useMemo(() => groupBallsByOver(balls).slice(0, 6), [balls]);
-  const reversedBalls = useMemo(() => [...balls].reverse().slice(0, 30), [balls]);
+  const currentCycle = match?.currentCycle || 1;
+  const cycleBalls = useMemo(
+    () => balls.filter((b) => (b.cycle || 1) === currentCycle),
+    [balls, currentCycle]
+  );
+  const recentOvers = useMemo(() => groupBallsByOver(cycleBalls).slice(0, 6), [cycleBalls]);
+  const reversedBalls = useMemo(() => [...cycleBalls].reverse().slice(0, 30), [cycleBalls]);
 
   const battingStats = useMemo(
     () => (match?.battingStats || []).filter((b) => b.innings === currentInnings),
@@ -144,8 +149,8 @@ export default function LiveMatch() {
   );
 
   const currentInningsBalls = useMemo(
-    () => balls.filter((b) => b.innings === currentInnings),
-    [balls, currentInnings]
+    () => cycleBalls.filter((b) => b.innings === currentInnings),
+    [cycleBalls, currentInnings]
   );
   const extrasTotal = useMemo(
     () =>
@@ -414,7 +419,7 @@ export default function LiveMatch() {
                       type="button"
                       role="tab"
                       aria-selected={selected}
-                      aria-controls={`match-panel-${activeTab}`}
+                      aria-controls={`match-panel-${t.id}`}
                       tabIndex={selected ? 0 : -1}
                       onClick={() => setActiveTab(t.id)}
                       onKeyDown={(e) => handleTabKeyDown(e, idx)}

@@ -48,6 +48,18 @@ router.get('/overview', async (_req, res, next) => {
       Match.find().sort({ status: 1, updatedAt: -1 }).lean(),
     ]);
 
+    const order = { live: 0, upcoming: 1, completed: 2 };
+    const enrichedMatches = matches.map(enrichMatch).sort((a, b) => {
+      const diff = (order[a.status] ?? 9) - (order[b.status] ?? 9);
+      if (diff !== 0) return diff;
+      if (a.isSimulatorRunning !== b.isSimulatorRunning) {
+        return a.isSimulatorRunning ? -1 : 1;
+      }
+      if (a._id === 'demo') return -1;
+      if (b._id === 'demo') return 1;
+      return new Date(b.updatedAt || 0) - new Date(a.updatedAt || 0);
+    });
+
     res.json({
       kpis: {
         totalUsers,
@@ -70,7 +82,7 @@ router.get('/overview', async (_req, res, next) => {
         createdAt: u.createdAt,
       })),
       recentBalls,
-      matches: matches.map(enrichMatch),
+      matches: enrichedMatches,
     });
   } catch (err) {
     next(err);
@@ -199,9 +211,21 @@ router.patch('/matches/:id', async (req, res, next) => {
       match.autoStart = autoStart;
     }
     if (typeof autoResetOnComplete === 'boolean') {
+      if (req.params.id === 'demo' && !autoResetOnComplete) {
+        throw new HttpError(
+          403,
+          'The mandatory always-live demo match must keep automatic looping enabled.'
+        );
+      }
       match.autoResetOnComplete = autoResetOnComplete;
     }
     if (status && ['upcoming', 'live', 'completed'].includes(status)) {
+      if (req.params.id === 'demo' && status !== 'live') {
+        throw new HttpError(
+          403,
+          'The mandatory always-live demo match must remain live.'
+        );
+      }
       if (status === 'live' && match.status !== 'live') {
         throw new HttpError(
           400,
@@ -227,6 +251,12 @@ router.patch('/matches/:id', async (req, res, next) => {
 router.delete('/matches/:id', async (req, res, next) => {
   try {
     const matchId = req.params.id;
+    if (matchId === 'demo') {
+      throw new HttpError(
+        403,
+        'The mandatory always-live demo match cannot be deleted.'
+      );
+    }
     const match = await Match.findById(matchId);
     if (!match) throw new HttpError(404, 'Match not found');
 

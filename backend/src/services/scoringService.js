@@ -127,6 +127,7 @@ function formatBallEvent(ballDoc) {
     type: 'ball',
     id: b._id ? String(b._id) : undefined,
     matchId: b.matchId,
+    cycle: b.cycle || 1,
     seq: b.seq,
     innings: b.innings,
     over: b.over,
@@ -491,6 +492,7 @@ async function recordDeliveryInternal(matchId, customDelivery = null) {
   // Unique (matchId, seq) index guarantees no duplicate sequence numbers across processes.
   const ballDoc = await Ball.create({
     matchId,
+    cycle: match.currentCycle || 1,
     seq: nextSeq,
     innings,
     over: overBefore,

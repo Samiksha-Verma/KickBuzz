@@ -113,7 +113,14 @@ async function getOrGenerateInningsSummary(matchId, innings = 1, { force = false
     throw new HttpError(404, 'Match not found');
   }
 
-  const balls = await Ball.find({ matchId, innings: cleanInnings }).sort({ seq: 1 }).lean();
+  const currentCycle = match.currentCycle || 1;
+  const cycleFilter =
+    currentCycle === 1
+      ? { $or: [{ cycle: 1 }, { cycle: { $exists: false } }] }
+      : { cycle: currentCycle };
+  const balls = await Ball.find({ matchId, innings: cleanInnings, ...cycleFilter })
+    .sort({ seq: 1 })
+    .lean();
 
   if (!force && match.status === 'completed' && balls.length > 0) {
     const existing = await InningsSummary.findOne({ matchId, innings: cleanInnings }).lean();

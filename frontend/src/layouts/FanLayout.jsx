@@ -117,7 +117,7 @@ export function FanLayout({ title = 'Match Dashboard', children }) {
                   navigate(`/matches/${encodeURIComponent(e.target.value)}`);
                 }
               }}
-              className="hidden lg:block px-2.5 py-1.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-label text-label-sm focus:outline-none focus:border-primary max-w-[220px]"
+              className="hidden lg:block px-2.5 py-1.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-label text-label-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary max-w-[220px]"
             >
               {matches.map((m) => (
                 <option key={m.id} value={m.id}>

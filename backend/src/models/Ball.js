@@ -29,6 +29,15 @@ const ballSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
+    cycle: {
+      type: Number,
+      default: 1,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: 'cycle must be an integer',
+      },
+    },
     seq: {
       type: Number,
       required: true,

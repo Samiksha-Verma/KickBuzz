@@ -129,7 +129,7 @@ export default function Signup() {
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Arjun Mehta"
                     autoComplete="name"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                 </div>
               </label>
@@ -148,7 +148,7 @@ export default function Signup() {
                     placeholder="fan@example.com"
                     inputMode="email"
                     autoComplete="email"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                 </div>
               </label>
@@ -166,7 +166,7 @@ export default function Signup() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Minimum 6 characters"
                     autoComplete="new-password"
-                    className="w-full pl-10 pr-10 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full pl-10 pr-10 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                   <button
                     type="button"
@@ -192,7 +192,7 @@ export default function Signup() {
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Re-enter your password"
                     autoComplete="new-password"
-                    className="w-full pl-10 pr-10 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+                    className="w-full pl-10 pr-10 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                   <button
                     type="button"

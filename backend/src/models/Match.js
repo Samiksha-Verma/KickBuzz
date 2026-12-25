@@ -79,6 +79,43 @@ const matchSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    currentCycle: {
+      type: Number,
+      default: 1,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: 'currentCycle must be an integer',
+      },
+    },
+    completedCycles: {
+      type: [
+        new mongoose.Schema(
+          {
+            cycle: Number,
+            teamA: {
+              name: String,
+              shortName: String,
+              score: Number,
+              wickets: Number,
+              legalBalls: Number,
+            },
+            teamB: {
+              name: String,
+              shortName: String,
+              score: Number,
+              wickets: Number,
+              legalBalls: Number,
+            },
+            resultText: String,
+            endSeq: Number,
+            completedAt: Date,
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
     maxOvers: {
       type: Number,
       default: 20,

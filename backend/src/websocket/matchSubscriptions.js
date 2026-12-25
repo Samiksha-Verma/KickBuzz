@@ -50,6 +50,12 @@ class MatchSubscriptions {
       const { ws } = client;
       if (!ws || ws.readyState !== 1) continue; // WebSocket.OPEN === 1
 
+      if (event.type === 'match_state' && event.match && event.match.lastSeq === 0) {
+        // Explicit manual reset of an ordinary match (lastSeq back to 0)
+        client.buffer = [];
+        client.lastSentSeq = 0;
+      }
+
       if (event.type === 'ball' && client.isReplaying) {
         client.buffer.push(event);
         continue;

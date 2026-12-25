@@ -16,8 +16,19 @@ class MatchSchedulerService {
     this.isChecking = true;
 
     try {
+      // Self-heal the mandatory always-live `demo` match if it is neither running nor waiting on its cycle timer.
+      // Delegates to simulatorService.ensureDemoRunning() which is serialized via opLock so no duplicate loop can start.
+      if (!simulatorService.isRunning('demo') && !simulatorService.pendingResets.has('demo')) {
+        try {
+          await simulatorService.ensureDemoRunning();
+        } catch (err) {
+          console.error('[Scheduler] Failed to recover mandatory demo match:', err.message);
+        }
+      }
+
       const now = new Date();
       const dueMatches = await Match.find({
+        _id: { $ne: 'demo' },
         status: 'upcoming',
         autoStart: { $ne: false },
         scheduledAt: { $lte: now },

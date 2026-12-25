@@ -290,12 +290,13 @@ test('Full Krikbuzz Live end-to-end API, DB, Scoring, WS, Prediction, Chat & AI 
     assert.equal(dupStart.json.alreadyRunning, true);
 
     await new Promise((r) => setTimeout(r, 900));
+    // Mandatory always-live demo match must reject admin stop (403)
     const stopSim = await req('POST', '/api/matches/demo/simulate', {
       token: adminToken,
       body: { action: 'stop' },
     });
-    assert.equal(stopSim.status, 200);
-    assert.equal(stopSim.json.simulatorStatus, 'stopped');
+    assert.equal(stopSim.status, 403);
+    simulatorService.stopAll();
 
     const afterBalls = await req('GET', '/api/matches/demo/balls?since=8');
     assert.ok(afterBalls.json.balls.length >= 1, 'Simulator should persist at least one new ball');
@@ -310,9 +311,25 @@ test('Full Krikbuzz Live end-to-end API, DB, Scoring, WS, Prediction, Chat & AI 
     assert.equal(inn2Sum.json.summary.innings, 2);
     assert.equal(inn2Sum.json.summary.highlights.length, 3);
 
-    // 15. Starting simulator on a COMPLETED match is rejected (400) so completed matches stay finished
-    await Match.findByIdAndUpdate('demo', { $set: { status: 'completed', simulatorStatus: 'stopped' } });
-    const restartCompleted = await req('POST', '/api/matches/demo/simulate', {
+    // 15. Starting simulator on a COMPLETED ordinary match is rejected (400) so completed matches stay finished
+    await Match.create({
+      _id: 'completed-ordinary-test',
+      name: 'Completed Ordinary',
+      format: 'T20',
+      venue: 'Test Ground',
+      status: 'completed',
+      maxOvers: 20,
+      teamA: { name: 'Alpha', shortName: 'ALP', score: 150, wickets: 5, legalBalls: 120 },
+      teamB: { name: 'Beta', shortName: 'BET', score: 140, wickets: 8, legalBalls: 120 },
+      currentInnings: 2,
+      battingTeam: 'teamB',
+      score: 140,
+      wickets: 8,
+      legalBalls: 120,
+      lastSeq: 240,
+      simulatorStatus: 'stopped',
+    });
+    const restartCompleted = await req('POST', '/api/matches/completed-ordinary-test/simulate', {
       token: adminToken,
       body: { action: 'start' },
     });
@@ -340,10 +357,14 @@ test('Full Krikbuzz Live end-to-end API, DB, Scoring, WS, Prediction, Chat & AI 
     const schedAfter = await Match.findById('sched-test').lean();
     assert.equal(schedAfter.status, 'live');
 
-    // 17. GET /api/matches strictly puts LIVE match BEFORE completed 'demo' match
+    // 17. GET /api/matches strictly puts LIVE matches ('demo' and 'sched-test') BEFORE completed matches
     const listSorted = await req('GET', '/api/matches');
-    assert.equal(listSorted.json.matches[0].id, 'sched-test');
+    assert.equal(listSorted.json.matches[0].id, 'demo');
     assert.equal(listSorted.json.matches[0].status, 'live');
+    const schedIdx = listSorted.json.matches.findIndex((m) => m.id === 'sched-test');
+    const completedIdx = listSorted.json.matches.findIndex((m) => m.id === 'completed-ordinary-test');
+    assert.ok(schedIdx >= 0 && listSorted.json.matches[schedIdx].status === 'live');
+    assert.ok(completedIdx > schedIdx, 'LIVE matches must be ordered before completed matches');
 
     // 18. Admin DELETE /api/admin/matches/:id stops simulator and removes match
     const fanDel = await req('DELETE', '/api/admin/matches/sched-test', { token: fanToken });

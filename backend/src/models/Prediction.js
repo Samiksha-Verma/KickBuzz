@@ -7,6 +7,15 @@ const predictionSchema = new mongoose.Schema(
       ref: 'Match',
       required: true,
     },
+    cycle: {
+      type: Number,
+      default: 1,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: 'cycle must be an integer',
+      },
+    },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
@@ -71,7 +80,7 @@ const predictionSchema = new mongoose.Schema(
 );
 
 predictionSchema.index(
-  { matchId: 1, userId: 1, innings: 1, over: 1 },
+  { matchId: 1, userId: 1, cycle: 1, innings: 1, over: 1 },
   { unique: true }
 );
 predictionSchema.index({ matchId: 1, status: 1, points: -1 });

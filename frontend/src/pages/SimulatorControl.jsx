@@ -20,10 +20,10 @@ export default function SimulatorControl() {
   const [matches, setMatches] = useState([]);
   const [status, setStatus] = useState(null);
   const [autoReset, setAutoReset] = useState(false);
-  const [intervalMs, setIntervalMs] = useState(3000);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const actionInFlightRef = useRef(false);
+  const activeReqIdRef = useRef(0);
   const [error, setError] = useState('');
   const [feedback, setFeedback] = useState('');
   const [confirmStopOpen, setConfirmStopOpen] = useState(false);
@@ -51,6 +51,7 @@ export default function SimulatorControl() {
   }, []);
 
   const loadStatus = useCallback(async () => {
+    const reqId = ++activeReqIdRef.current;
     if (!matchId) {
       setStatus(null);
       setLoading(false);
@@ -58,19 +59,27 @@ export default function SimulatorControl() {
     }
     try {
       const data = await fetchSimulatorStatus(matchId);
+      // Ignore stale responses from a previously selected match
+      if (reqId !== activeReqIdRef.current) return;
+      if (data?.match && data.match.id !== matchId) return;
       setStatus(data);
       if (data?.match) {
         setAutoReset(Boolean(data.match.autoResetOnComplete));
       }
       setError('');
     } catch (err) {
+      if (reqId !== activeReqIdRef.current) return;
       setError(err.message || 'Failed to load simulator status.');
     } finally {
-      setLoading(false);
+      if (reqId === activeReqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [matchId]);
 
   useEffect(() => {
+    // Clear stale previous-match controls immediately when switching matches
+    setStatus((prev) => (prev?.match?.id === matchId ? prev : null));
     setLoading(true);
     loadMatches();
     loadStatus();
@@ -78,12 +87,18 @@ export default function SimulatorControl() {
       loadMatches();
       loadStatus();
     }, 2500);
-    return () => clearInterval(t);
-  }, [loadMatches, loadStatus]);
+    return () => {
+      activeReqIdRef.current += 1;
+      clearInterval(t);
+    };
+  }, [matchId, loadMatches, loadStatus]);
 
   const handleMatchSelect = (newId) => {
+    if (newId === matchId) return;
     setFeedback('');
     setError('');
+    setStatus(null);
+    setLoading(true);
     setSearchParams({ matchId: newId });
   };
 
@@ -95,7 +110,6 @@ export default function SimulatorControl() {
     setBusy(true);
     try {
       const res = await controlSimulator(matchId, action, {
-        intervalMs,
         autoResetOnComplete: autoReset,
         ...overrides,
       });
@@ -109,9 +123,10 @@ export default function SimulatorControl() {
     }
   };
 
-  const match = status?.match;
-  const isRunning = Boolean(status?.isRunning);
-  const recentEvents = status?.recentEvents || [];
+  const match = status?.match?.id === matchId ? status.match : null;
+  const isDemo = match?.id === 'demo';
+  const isRunning = match ? Boolean(status?.isRunning) : false;
+  const recentEvents = match ? status?.recentEvents || [] : [];
 
   return (
     <AdminLayout title="Simulator Control">
@@ -128,7 +143,7 @@ export default function SimulatorControl() {
             aria-label="Select match to simulate"
             value={matchId}
             onChange={(e) => handleMatchSelect(e.target.value)}
-            className="px-3 py-2 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-md focus:outline-none focus:border-primary"
+            className="px-3 py-2 rounded-DEFAULT bg-surface-container border border-outline text-on-surface font-label text-label-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
           >
             {simulatableMatches.length === 0 ? (
               <option value="">No active/upcoming matches</option>
@@ -188,18 +203,16 @@ export default function SimulatorControl() {
       {/* Status Card + Control Panel */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-gutter-lg">
         <section
-          className={`lg:col-span-2 bg-surface-container rounded-md p-gutter-lg flex flex-col gap-gutter-lg border ${
-            isRunning ? 'border-primary/40' : 'border-outline-variant'
-          }`}
+          className={`lg:col-span-2 bg-surface-container rounded-md p-gutter-lg flex flex-col gap-gutter-lg border ${isRunning ? 'border-primary/40' : 'border-outline-variant'
+            }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-gutter-md pb-gutter-md border-b border-outline-variant">
             <div className="flex items-center gap-gutter-md">
               <div
-                className={`w-10 h-10 rounded-DEFAULT flex items-center justify-center border ${
-                  isRunning
-                    ? 'bg-primary-container border-primary/40 text-primary'
-                    : 'bg-surface-container-high border-outline text-on-surface-variant'
-                }`}
+                className={`w-10 h-10 rounded-DEFAULT flex items-center justify-center border ${isRunning
+                  ? 'bg-primary-container border-primary/40 text-primary'
+                  : 'bg-surface-container-high border-outline text-on-surface-variant'
+                  }`}
               >
                 <IconPlay className="w-5 h-5" />
               </div>
@@ -224,27 +237,25 @@ export default function SimulatorControl() {
                 Open Match →
               </Link>
               <div
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full font-label text-label-md whitespace-nowrap ${
-                  isRunning
-                    ? 'bg-primary-container text-on-primary-container'
-                    : match?.status === 'completed'
+                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full font-label text-label-md whitespace-nowrap ${isRunning
+                  ? 'bg-primary-container text-on-primary-container'
+                  : match?.status === 'completed'
                     ? 'bg-secondary-container text-on-secondary-container'
                     : 'bg-error-container text-on-error-container'
-                }`}
+                  }`}
               >
                 <span
-                  className={`w-2 h-2 rounded-full ${
-                    isRunning ? 'bg-primary' : match?.status === 'completed' ? 'bg-secondary' : 'bg-error'
-                  }`}
+                  className={`w-2 h-2 rounded-full ${isRunning ? 'bg-primary' : match?.status === 'completed' ? 'bg-secondary' : 'bg-error'
+                    }`}
                 />
                 <span>
                   {isRunning
                     ? 'Running'
                     : match?.status === 'completed'
-                    ? 'Completed'
-                    : match?.simulatorStatus === 'paused'
-                    ? 'Paused'
-                    : 'Stopped'}
+                      ? 'Completed'
+                      : match?.simulatorStatus === 'paused'
+                        ? 'Paused'
+                        : 'Stopped'}
                 </span>
               </div>
             </div>
@@ -291,14 +302,14 @@ export default function SimulatorControl() {
                 {match?.status === 'upcoming' && match?.scheduledAt
                   ? new Date(match.scheduledAt).toLocaleString()
                   : match?.lastBallAt
-                  ? formatTimeWithSeconds(match.lastBallAt)
-                  : 'Not started'}
+                    ? formatTimeWithSeconds(match.lastBallAt)
+                    : 'Not started'}
               </span>
-              <span className="font-body text-body-sm text-on-surface-variant">
-                {match?.resultText
-                  ? match.resultText
-                  : `${((match?.simulatorIntervalMs || 3000) / 1000).toFixed(1)}s cadence`}
-              </span>
+              {match?.resultText && (
+                <span className="font-body text-body-sm text-on-surface-variant">
+                  {match.resultText}
+                </span>
+              )}
             </div>
 
             <div className="bg-surface-container-low border border-outline-variant rounded-DEFAULT p-gutter-md flex flex-col gap-1 col-span-2 sm:col-span-1">
@@ -315,12 +326,15 @@ export default function SimulatorControl() {
         <section className="bg-surface-container border border-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
           <div className="flex flex-col gap-gutter-xs">
             <h2 className="font-title text-title-lg text-on-surface">Control Panel</h2>
-            <p className="font-body text-body-sm text-on-surface-variant">
-              Calls <code className="font-mono text-primary">POST /api/matches/{matchId || 'id'}/simulate</code> (Admin-only).
-            </p>
           </div>
 
-          {!match || match.status === 'completed' ? (
+          {loading && !match && matchId ? (
+            <div className="bg-surface-container-low border border-outline rounded-DEFAULT p-gutter-md flex items-center justify-center py-8">
+              <span className="font-body text-body-sm text-on-surface-variant">
+                Loading match controls...
+              </span>
+            </div>
+          ) : !match || match.status === 'completed' ? (
             <div className="bg-surface-container-low border border-outline rounded-DEFAULT p-gutter-md flex flex-col gap-gutter-sm">
               <p className="font-title text-title-md text-secondary">
                 {match?.status === 'completed'
@@ -348,28 +362,28 @@ export default function SimulatorControl() {
                 </Link>
               )}
             </div>
+          ) : isDemo ? (
+            <div className="bg-surface-container-low border border-primary/40 rounded-DEFAULT p-gutter-md flex flex-col gap-gutter-sm">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-title text-title-md text-primary">Always-Live Demo</p>
+                <span className="px-2 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+                  CYCLE #{match.currentCycle || 1}
+                </span>
+              </div>
+              <p className="font-body text-body-sm text-on-surface-variant">
+                The mandatory demo match runs continuously and automatically starts a new cycle after completion. Pause, Stop, and Delete are disabled for this match.
+              </p>
+              <Link
+                to="/matches/demo"
+                className="w-full text-center px-gutter-md py-2 rounded-DEFAULT bg-primary-container text-on-primary-container font-label text-label-md hover:opacity-90"
+              >
+                Watch Live Demo →
+              </Link>
+            </div>
           ) : (
             <>
               <div className="flex flex-col gap-gutter-xs">
-                <label
-                  htmlFor="ball-cadence-select"
-                  className="font-label text-label-sm text-on-surface-variant"
-                >
-                  Ball Cadence
-                </label>
-                <select
-                  id="ball-cadence-select"
-                  value={intervalMs}
-                  onChange={(e) => setIntervalMs(Number(e.target.value))}
-                  className="px-3 py-2 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface font-mono text-mono-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
-                >
-                  <option value={3000}>3.0s per ball (spec default)</option>
-                  <option value={2000}>2.0s per ball (fast)</option>
-                  <option value={1000}>1.0s per ball (turbo)</option>
-                  <option value={500}>0.5s per ball (demo rush)</option>
-                </select>
-
-                <label className="inline-flex items-center gap-2 cursor-pointer pt-2">
+                <label className="inline-flex items-center gap-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={autoReset}
