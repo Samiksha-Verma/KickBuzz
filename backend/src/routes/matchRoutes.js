@@ -16,7 +16,7 @@ const {
   getConversationHistory,
   clearConversationHistory,
 } = require('../services/askMatchService');
-const { getOrGenerateInningsSummary } = require('../services/summaryService');
+const { getInningsSummary, getOrGenerateInningsSummary } = require('../services/summaryService');
 const { simulatorService } = require('../services/simulatorService');
 
 const router = express.Router();
@@ -254,11 +254,12 @@ router.post('/:id/ask', authenticate, async (req, res, next) => {
   }
 });
 
-// GET /api/matches/:id/summary?innings=<n>
+// GET /api/matches/:id/summary?innings=<n>&cycle=<c> (read-only; never writes or calls Gemini)
 router.get('/:id/summary', async (req, res, next) => {
   try {
     const innings = req.query.innings ? Number(req.query.innings) : 1;
-    const summary = await getOrGenerateInningsSummary(req.params.id, innings, { force: false });
+    const cycle = req.query.cycle ? Number(req.query.cycle) : null;
+    const summary = await getInningsSummary(req.params.id, innings, { cycle });
     res.json({ summary });
   } catch (err) {
     next(err);
@@ -269,7 +270,11 @@ router.get('/:id/summary', async (req, res, next) => {
 router.post('/:id/summary', authenticate, async (req, res, next) => {
   try {
     const innings = req.body?.innings ? Number(req.body.innings) : 1;
-    const summary = await getOrGenerateInningsSummary(req.params.id, innings, { force: true });
+    const cycle = req.body?.cycle ? Number(req.body.cycle) : null;
+    const summary = await getOrGenerateInningsSummary(req.params.id, innings, {
+      cycle,
+      force: true,
+    });
     res.json({ summary });
   } catch (err) {
     next(err);

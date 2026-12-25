@@ -9,6 +9,7 @@ import {
 } from '../services/matchService';
 import { formatOvers, calculateRunRate } from '../utils/cricket';
 import { IconSparkles, IconCheck } from '../components/common/Icons';
+import { useMatchWebSocket } from '../hooks/useMatchWebSocket';
 
 export default function MatchSummary() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -74,6 +75,30 @@ export default function MatchSummary() {
     }
     setRefreshing(false);
   };
+
+  useMatchWebSocket(matchId, {
+    onSummaryReady: (event) => {
+      if (!event?.summary) return;
+      const eventCycle = event.cycle || event.summary.cycle || 1;
+      const activeCycle = match?.currentCycle || 1;
+      if (event.innings === selectedInnings && eventCycle >= activeCycle) {
+        setSummary({ ...event.summary, cycle: eventCycle, persisted: true });
+        setNotice(`Innings ${selectedInnings} summary is ready.`);
+      }
+    },
+    onMatchState: (snapshot) => {
+      if (!snapshot) return;
+      const prevCycle = match?.currentCycle || 1;
+      const nextCycle = snapshot.currentCycle || 1;
+      setMatch(snapshot);
+      if (nextCycle > prevCycle) {
+        // New match cycle started — clear stale previous-cycle summary display cleanly
+        setSummary(null);
+        setNotice('');
+      }
+    },
+    enabled: !loading && !error && Boolean(matchId),
+  });
 
   const battingStats = (match?.battingStats || []).filter((b) => b.innings === selectedInnings);
   const bowlingStats = (match?.bowlingStats || []).filter((b) => b.innings === selectedInnings);
@@ -165,9 +190,27 @@ export default function MatchSummary() {
         </div>
       )}
 
-      {loading || !match ? (
+      {loading ? (
         <div className="bg-surface-container border border-outline-variant rounded-md p-gutter-xl text-center text-on-surface-variant">
           Loading Innings {selectedInnings} summary...
+        </div>
+      ) : !match ? (
+        <div className="bg-surface-container border border-outline-variant rounded-md p-gutter-xl text-center flex flex-col items-center gap-gutter-sm">
+          <p className="font-body text-body-md text-on-surface-variant">
+            {error || 'Unable to load match summary.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setLoading(true);
+              loadSummary(matchId, selectedInnings, { force: false }).finally(() =>
+                setLoading(false)
+              );
+            }}
+            className="px-4 py-2 rounded-DEFAULT bg-primary text-on-primary font-label text-label-md hover:opacity-90"
+          >
+            Retry
+          </button>
         </div>
       ) : (
         <>
@@ -252,7 +295,7 @@ export default function MatchSummary() {
           </section>
 
           {/* AI Match Highlights — ALWAYS EXACTLY 3 HIGHLIGHTS */}
-          {summary && (
+          {summary ? (
             <section className="bg-surface-container border border-primary/40 rounded-md p-gutter-lg flex flex-col gap-gutter-md">
               <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
                 <div className="flex items-center gap-gutter-sm">
@@ -264,9 +307,16 @@ export default function MatchSummary() {
                     {inningsTeam ? `· ${inningsTeam.name}` : ''}
                   </h2>
                 </div>
-                <span className="px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
-                  {summary.source === 'gemini' ? 'GEMINI AI SUMMARY' : 'DATA SUMMARY'}
-                </span>
+                <div className="flex items-center gap-2">
+                  {(summary.cycle || match.currentCycle || 1) > 1 && (
+                    <span className="px-2.5 py-0.5 rounded-full bg-surface-container-high border border-outline font-label text-label-sm text-on-surface-variant">
+                      Cycle #{summary.cycle || match.currentCycle}
+                    </span>
+                  )}
+                  <span className="px-2.5 py-0.5 rounded-full bg-primary-container text-on-primary-container font-label text-label-sm">
+                    {summary.source === 'gemini' ? 'GEMINI AI SUMMARY' : 'DATA SUMMARY'}
+                  </span>
+                </div>
               </div>
 
               <p className="font-body text-body-md text-on-surface">{summary.summary}</p>
@@ -288,6 +338,12 @@ export default function MatchSummary() {
                   </article>
                 ))}
               </div>
+            </section>
+          ) : (
+            <section className="bg-surface-container border border-outline-variant rounded-md p-gutter-lg text-center">
+              <p className="font-body text-body-md text-on-surface-variant">
+                No innings summary recorded yet for Innings {selectedInnings}. It will appear automatically once deliveries are completed.
+              </p>
             </section>
           )}
 

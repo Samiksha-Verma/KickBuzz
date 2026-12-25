@@ -17,7 +17,7 @@ const { matchSubscriptions } = require('./matchSubscriptions');
  *  5. Deduplicate strictly by seq.
  *  6. Continue streaming live events and clean up on disconnect.
  */
-function attachWebSocketServer(httpServer) {
+function attachWebSocketServer(httpServer, { subscriptions = matchSubscriptions } = {}) {
   const wss = new WebSocketServer({
     server: httpServer,
     path: '/ws',
@@ -59,19 +59,19 @@ function attachWebSocketServer(httpServer) {
         buffer: [],
         lastSentSeq: since,
       };
-      matchSubscriptions.subscribe(matchId, clientState);
+      subscriptions.subscribe(matchId, clientState);
 
       ws.on('close', () => {
         if (clientState) {
           clientState.buffer = [];
-          matchSubscriptions.unsubscribe(matchId, clientState);
+          subscriptions.unsubscribe(matchId, clientState);
         }
       });
 
       ws.on('error', () => {
         if (clientState) {
           clientState.buffer = [];
-          matchSubscriptions.unsubscribe(matchId, clientState);
+          subscriptions.unsubscribe(matchId, clientState);
         }
       });
 
@@ -132,7 +132,7 @@ function attachWebSocketServer(httpServer) {
       console.error('[WS] Connection error:', err.message);
       if (clientState && matchId) {
         clientState.buffer = [];
-        matchSubscriptions.unsubscribe(matchId, clientState);
+        subscriptions.unsubscribe(matchId, clientState);
       }
       if (ws.readyState === 1) {
         ws.close(1011, 'WebSocket initialization failed');

@@ -17,6 +17,15 @@ const inningsSummarySchema = new mongoose.Schema(
       ref: 'Match',
       required: true,
     },
+    cycle: {
+      type: Number,
+      default: 1,
+      min: 1,
+      validate: {
+        validator: Number.isInteger,
+        message: 'cycle must be an integer',
+      },
+    },
     innings: {
       type: Number,
       required: true,
@@ -52,6 +61,6 @@ const inningsSummarySchema = new mongoose.Schema(
   }
 );
 
-inningsSummarySchema.index({ matchId: 1, innings: 1 }, { unique: true });
+inningsSummarySchema.index({ matchId: 1, cycle: 1, innings: 1 }, { unique: true });
 
 module.exports = mongoose.model('InningsSummary', inningsSummarySchema);

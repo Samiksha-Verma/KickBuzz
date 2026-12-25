@@ -6,6 +6,27 @@ class MatchSubscriptions {
   constructor() {
     /** @type {Map<string, Set<object>>} */
     this.channels = new Map();
+    /** @type {import('./redisPubSub').RedisPubSub | null} */
+    this.pubSub = null;
+  }
+
+  /**
+   * Attach a RedisPubSub instance to fan out events across multiple backend instances.
+   */
+  attachPubSub(pubSub) {
+    this.pubSub = pubSub || null;
+    if (this.pubSub) {
+      this.pubSub.setMessageHandler((matchId, event) => {
+        this.broadcastLocal(matchId, event);
+      });
+    }
+  }
+
+  detachPubSub() {
+    if (this.pubSub) {
+      this.pubSub.setMessageHandler(null);
+      this.pubSub = null;
+    }
   }
 
   subscribe(matchId, clientState) {
@@ -35,11 +56,11 @@ class MatchSubscriptions {
   }
 
   /**
-   * Broadcast a JSON event to all clients subscribed to `matchId`.
-   * Clients currently in replay mode buffer ball events so ordering
-   * stays strictly gap-free without dropping events.
+   * Deliver a JSON event strictly to clients connected to THIS backend instance.
+   * Clients currently in replay mode buffer ball events so ordering stays
+   * strictly gap-free without dropping or duplicating events.
    */
-  broadcast(matchId, event) {
+  broadcastLocal(matchId, event) {
     const set = this.channels.get(matchId);
     if (!set || set.size === 0) return 0;
 
@@ -74,6 +95,18 @@ class MatchSubscriptions {
       }
     }
 
+    return sent;
+  }
+
+  /**
+   * Broadcast a JSON event to local clients immediately AND publish asynchronously
+   * to Redis Pub/Sub (when attached) so clients on other backend instances receive it.
+   */
+  broadcast(matchId, event, { publishRemote = true } = {}) {
+    const sent = this.broadcastLocal(matchId, event);
+    if (publishRemote && this.pubSub) {
+      this.pubSub.publish(matchId, event).catch(() => {});
+    }
     return sent;
   }
 }

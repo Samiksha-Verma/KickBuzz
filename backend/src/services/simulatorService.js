@@ -119,11 +119,12 @@ class SimulatorService {
           .catch((err) => console.warn('[Simulator] Over settlement error:', err.message));
       }
 
-      // Generate innings summary asynchronously on innings completion
+      // Generate innings summary asynchronously on innings completion (idempotent per matchId+cycle+innings)
       if (inningsCompleted !== null) {
-        getOrGenerateInningsSummary(matchId, inningsCompleted, { force: true }).catch((err) =>
-          console.warn('[Simulator] Summary generation error:', err.message)
-        );
+        getOrGenerateInningsSummary(matchId, inningsCompleted, {
+          cycle: activeCycle,
+          ifNotExists: true,
+        }).catch((err) => console.warn('[Simulator] Summary generation error:', err.message));
       }
 
       // Trigger asynchronous, non-blocking Gemini commentary

@@ -3,6 +3,8 @@ const env = require('./config/env');
 const { connectDB, disconnectDB } = require('./config/db');
 const { createApp } = require('./app');
 const { attachWebSocketServer } = require('./websocket/websocketServer');
+const { matchSubscriptions } = require('./websocket/matchSubscriptions');
+const { RedisPubSub } = require('./websocket/redisPubSub');
 const { seedDatabase } = require('./seed/seed');
 const { simulatorService } = require('./services/simulatorService');
 const { schedulerService } = require('./services/schedulerService');
@@ -40,6 +42,22 @@ async function startServer() {
   const app = createApp();
   const server = http.createServer(app);
 
+  // Attach optional Redis Pub/Sub hub for cross-instance WebSocket scaling (G1)
+  let redisPubSub = null;
+  if (env.REDIS_URL) {
+    redisPubSub = new RedisPubSub({
+      redisUrl: env.REDIS_URL,
+      channelPrefix: env.REDIS_CHANNEL_PREFIX,
+    });
+    matchSubscriptions.attachPubSub(redisPubSub);
+    const connected = await redisPubSub.connect();
+    if (connected) {
+      console.log(`[RedisPubSub] Connected to ${env.REDIS_URL}`);
+    } else {
+      console.warn('[RedisPubSub] Redis unavailable at startup; continuing with local fan-out and auto-retry');
+    }
+  }
+
   // Attach native WebSocket server at exact path /ws
   attachWebSocketServer(server);
 
@@ -52,6 +70,10 @@ async function startServer() {
     console.log(`\n[Server] Received ${signal}, shutting down cleanly...`);
     schedulerService.stop();
     simulatorService.stopAll();
+    if (redisPubSub) {
+      matchSubscriptions.detachPubSub();
+      await redisPubSub.disconnect();
+    }
     server.close(async () => {
       await disconnectDB();
       process.exit(0);

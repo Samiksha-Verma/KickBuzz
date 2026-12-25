@@ -8,7 +8,7 @@ import { getWebSocketUrl } from '../services/api';
  *  - Automatically reconnects on drop with backoff, requesting replay from `since=lastSeq`.
  *  - Cleans up sockets and timers on unmount.
  */
-export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, enabled = true } = {}) {
+export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady, enabled = true } = {}) {
   const [status, setStatus] = useState('connecting'); // connecting | connected | reconnecting | disconnected
   const [lastSeq, setLastSeq] = useState(0);
 
@@ -19,10 +19,10 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
   const retryCountRef = useRef(0);
   const mountedRef = useRef(true);
 
-  const callbacksRef = useRef({ onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated });
+  const callbacksRef = useRef({ onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady });
   useEffect(() => {
-    callbacksRef.current = { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated };
-  }, [onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated]);
+    callbacksRef.current = { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady };
+  }, [onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady]);
 
   // Reset cursor when matchId changes
   useEffect(() => {
@@ -105,6 +105,8 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
           callbacksRef.current.onMatchState?.(payload.match);
         } else if (payload.type === 'leaderboard_updated') {
           callbacksRef.current.onLeaderboardUpdated?.(payload);
+        } else if (payload.type === 'summary_ready') {
+          callbacksRef.current.onSummaryReady?.(payload);
         }
       };
 

@@ -15,6 +15,8 @@ const env = {
   ADMIN_NAME: process.env.ADMIN_NAME || 'Vikram Rao',
   ADMIN_EMAIL: (process.env.ADMIN_EMAIL || 'admin@krikbuzz.live').toLowerCase().trim(),
   ADMIN_PASSWORD: process.env.ADMIN_PASSWORD || 'Admin@12345',
+  REDIS_URL: (process.env.REDIS_URL || '').trim(),
+  REDIS_CHANNEL_PREFIX: (process.env.REDIS_CHANNEL_PREFIX || 'krikbuzz').trim(),
 };
 
 module.exports = env;
