@@ -233,7 +233,7 @@ function asksCompletedMatches(q) {
 }
 
 function asksHistoricalQuestion(q) {
-  return /(highest\s+(team\s+)?(score|total)|highest\s+individual|most\s+runs|top\s+run\s+scorer|top\s+scorer|best\s+(bowling\s+)?figures|best\s+bowler|previous\s+completed|last\s+completed|previous\s+match|last\s+match|all\s+stored|stored\s+matches|among\s+all|across\s+all|overall|history|historical|record|records|sabse\s+zyada|sabse\s+jyada|kis\s+team\s+ka\s+highest|kis\s+player\s+ne\s+sabse|kis\s+match\s+mein\s+sabse|pichla\s+match|pichle\s+match|stored\s+scorecard|all\s+completed|सबसे\s*ज़्यादा|सबसे\s*ज्यादा|उच्चतम|पिछला\s+मैच|पिछले\s+मैच|रिकॉर्ड|सभी\s+मैच)/i.test(
+  return /(highest\s+(team\s+)?(score|total)|highest\s+individual|most\s+runs|most\s+wickets|top\s+run\s+scorer|top\s+scorer|top\s+wicket|best\s+(bowling\s+)?figures|best\s+bowler|previous\s+completed|last\s+completed|previous\s+match|last\s+match|all\s+stored|stored\s+matches|among\s+all|across\s+all|overall|history|historical|record|records|sabse\s+zyada|sabse\s+jyada|kis\s+team\s+ka\s+highest|kis\s+player\s+ne\s+sabse|kis\s+match\s+mein\s+sabse|pichla\s+match|pichle\s+match|stored\s+scorecard|all\s+completed|सबसे\s*ज़्यादा|सबसे\s*ज्यादा|उच्चतम|पिछला\s+मैच|पिछले\s+मैच|रिकॉर्ड|सभी\s+मैच)/i.test(
     q
   );
 }
@@ -273,6 +273,8 @@ function asksFollowUp(q) {
 
 /**
  * Build rich verified context for a single match from MongoDB.
+ * Scopes balls strictly to the active cycle (`completedCycles.at(-1)?.endSeq ?? 0`)
+ * so stale deliveries from earlier demo cycles never contaminate current-match stats.
  * Includes BOTH innings stats separately so follow-ups about either team work accurately.
  */
 async function buildVerifiedContext(matchId) {
@@ -281,11 +283,28 @@ async function buildVerifiedContext(matchId) {
     throw new HttpError(404, 'Match not found');
   }
 
-  const balls = await Ball.find({ matchId }).sort({ seq: 1 }).lean();
-  const commentaries = await Commentary.find({ matchId, status: 'completed' })
-    .sort({ seq: -1 })
-    .limit(10)
+  const currentCycle = match.currentCycle || 1;
+  const completedCycles = Array.isArray(match.completedCycles) ? match.completedCycles : [];
+  const cycleStartSeq =
+    completedCycles.length > 0
+      ? Number(completedCycles[completedCycles.length - 1]?.endSeq) || 0
+      : 0;
+
+  const rawBalls = await Ball.find({ matchId, seq: { $gt: cycleStartSeq } })
+    .sort({ seq: 1 })
     .lean();
+  const balls = rawBalls.filter((b) => (b.cycle ? b.cycle === currentCycle : true));
+  const commentaries =
+    balls.length > 0
+      ? await Commentary.find({
+          matchId,
+          seq: { $gt: cycleStartSeq },
+          status: 'completed',
+        })
+          .sort({ seq: -1 })
+          .limit(10)
+          .lean()
+      : [];
   const commentaryBySeq = new Map(commentaries.map((c) => [c.seq, c.text]));
 
   const currentInnings = match.currentInnings;
@@ -336,6 +355,14 @@ async function buildVerifiedContext(matchId) {
         },
         { wide: 0, noBall: 0, bye: 0, legBye: 0, total: 0 }
       ),
+      oversBreakdown: oversArray.map((o) => ({
+        overNumber: o.over + 1,
+        overIndex: o.over,
+        runs: o.runs,
+        wickets: o.wickets,
+        legalBalls: o.legalBalls,
+        balls: o.balls,
+      })),
       lastCompletedOver: lastCompletedOver
         ? {
             overNumber: lastCompletedOver.over + 1,
@@ -393,6 +420,8 @@ async function buildVerifiedContext(matchId) {
     format: match.format,
     venue: match.venue,
     status: match.status,
+    currentCycle,
+    maxOvers: match.maxOvers || 20,
     scheduledAt: match.scheduledAt || null,
     scheduledAtIST: match.scheduledAt
       ? new Date(match.scheduledAt).toLocaleString('en-IN', {
@@ -423,6 +452,9 @@ async function buildVerifiedContext(matchId) {
     remainingBalls,
     requiredRunRate,
     currentPlayers: match.currentPlayers || null,
+    roster: match.roster || null,
+    battingStats: match.battingStats || [],
+    bowlingStats: match.bowlingStats || [],
     totalBallsStored: balls.length,
     lastSeq: match.lastSeq,
     extras: activeInn.extras,
@@ -515,8 +547,9 @@ async function buildHistoricalContext(allMatches) {
     totalWickets: (m.teamA.wickets || 0) + (m.teamB.wickets || 0),
   }));
 
-  // Highest team innings total across all stored matches
+  // Highest team innings total across all stored matches (and archived completedCycles)
   let highestTeamScore = null;
+  const matchNameById = new Map(allMatches.map((m) => [m._id, m.name]));
   for (const m of allMatches) {
     for (const side of ['teamA', 'teamB']) {
       const t = m[side];
@@ -533,6 +566,23 @@ async function buildHistoricalContext(allMatches) {
         };
       }
     }
+    for (const cyc of m.completedCycles || []) {
+      for (const side of ['teamA', 'teamB']) {
+        const t = cyc[side];
+        if (!t || (t.legalBalls === 0 && t.score === 0)) continue;
+        if (!highestTeamScore || t.score > highestTeamScore.score) {
+          highestTeamScore = {
+            team: t.name,
+            score: t.score,
+            wickets: t.wickets,
+            overs: formatOvers(t.legalBalls || 0),
+            matchId: m._id,
+            matchName: `${m.name} (Cycle ${cyc.cycle})`,
+            status: 'completed',
+          };
+        }
+      }
+    }
   }
 
   // Highest combined match total
@@ -541,58 +591,237 @@ async function buildHistoricalContext(allMatches) {
     null;
 
   // Individual batting scores & cumulative runs across all stored scorecards
+  // Deduplicate by (matchId, cycle, innings, name) while also incorporating Ball records
+  // from archived completedCycles so reset demo innings are not lost.
+  const batEntries = new Map();
+  const bowlEntries = new Map();
+
+  const recordBat = (entry) => {
+    const key = `${entry.matchId}:${entry.cycle}:${entry.innings}:${normalizeText(entry.name)}`;
+    const prev = batEntries.get(key);
+    if (!prev || entry.runs > prev.runs || (entry.runs === prev.runs && entry.balls >= prev.balls)) {
+      batEntries.set(key, entry);
+    }
+  };
+  const recordBowl = (entry) => {
+    const key = `${entry.matchId}:${entry.cycle}:${entry.innings}:${normalizeText(entry.name)}`;
+    const prev = bowlEntries.get(key);
+    if (
+      !prev ||
+      entry.wickets > prev.wickets ||
+      (entry.wickets === prev.wickets && entry.legalBalls >= prev.legalBalls)
+    ) {
+      bowlEntries.set(key, entry);
+    }
+  };
+
+  for (const m of allMatches) {
+    const cyc = m.currentCycle || 1;
+    for (const b of m.battingStats || []) {
+      if (!b || !b.name) continue;
+      recordBat({
+        name: b.name,
+        runs: b.runs || 0,
+        balls: b.balls || 0,
+        fours: b.fours || 0,
+        sixes: b.sixes || 0,
+        isOut: Boolean(b.isOut),
+        matchId: m._id,
+        matchName: m.name,
+        cycle: cyc,
+        innings: b.innings || 1,
+      });
+    }
+    for (const bw of m.bowlingStats || []) {
+      if (!bw || !bw.name) continue;
+      recordBowl({
+        name: bw.name,
+        wickets: bw.wickets || 0,
+        runsConceded: bw.runsConceded || 0,
+        legalBalls: bw.legalBalls || 0,
+        matchId: m._id,
+        matchName: m.name,
+        cycle: cyc,
+        innings: bw.innings || 1,
+      });
+    }
+  }
+
+  // Merge historical Ball aggregations (covers archived cycles whose Match.battingStats were reset)
+  try {
+    const [ballBats, ballBowls] = await Promise.all([
+      Ball.aggregate([
+        {
+          $group: {
+            _id: {
+              matchId: '$matchId',
+              cycle: { $ifNull: ['$cycle', 1] },
+              innings: '$innings',
+              name: '$batsman',
+            },
+            runs: { $sum: { $ifNull: ['$runsOffBat', 0] } },
+            balls: {
+              $sum: {
+                $cond: [{ $gt: [{ $ifNull: ['$extras.wide', 0] }, 0] }, 0, 1],
+              },
+            },
+            fours: { $sum: { $cond: [{ $eq: ['$runsOffBat', 4] }, 1, 0] } },
+            sixes: { $sum: { $cond: [{ $eq: ['$runsOffBat', 6] }, 1, 0] } },
+            outs: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$wicket.isWicket', true] },
+                      { $eq: [{ $ifNull: ['$wicket.playerOut', '$batsman'] }, '$batsman'] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      Ball.aggregate([
+        {
+          $group: {
+            _id: {
+              matchId: '$matchId',
+              cycle: { $ifNull: ['$cycle', 1] },
+              innings: '$innings',
+              name: '$bowler',
+            },
+            wickets: {
+              $sum: {
+                $cond: [
+                  {
+                    $and: [
+                      { $eq: ['$wicket.isWicket', true] },
+                      { $ne: ['$wicket.kind', 'run out'] },
+                    ],
+                  },
+                  1,
+                  0,
+                ],
+              },
+            },
+            legalBalls: { $sum: { $cond: ['$isLegal', 1, 0] } },
+            runsConceded: {
+              $sum: {
+                $add: [
+                  { $ifNull: ['$runsOffBat', 0] },
+                  { $ifNull: ['$extras.wide', 0] },
+                  { $ifNull: ['$extras.noBall', 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]),
+    ]);
+
+    for (const bb of ballBats) {
+      if (!bb._id?.name || !matchNameById.has(bb._id.matchId)) continue;
+      recordBat({
+        name: bb._id.name,
+        runs: bb.runs || 0,
+        balls: bb.balls || 0,
+        fours: bb.fours || 0,
+        sixes: bb.sixes || 0,
+        isOut: (bb.outs || 0) > 0,
+        matchId: bb._id.matchId,
+        matchName: matchNameById.get(bb._id.matchId),
+        cycle: bb._id.cycle || 1,
+        innings: bb._id.innings || 1,
+      });
+    }
+    for (const bw of ballBowls) {
+      if (!bw._id?.name || !matchNameById.has(bw._id.matchId)) continue;
+      recordBowl({
+        name: bw._id.name,
+        wickets: bw.wickets || 0,
+        runsConceded: bw.runsConceded || 0,
+        legalBalls: bw.legalBalls || 0,
+        matchId: bw._id.matchId,
+        matchName: matchNameById.get(bw._id.matchId),
+        cycle: bw._id.cycle || 1,
+        innings: bw._id.innings || 1,
+      });
+    }
+  } catch {
+    // Non-fatal fallback: Match.battingStats/bowlingStats already populated above
+  }
+
   let highestIndividualScore = null;
   const playerTotals = new Map();
   let bestBowlingFigures = null;
+  const bowlerTotals = new Map();
 
-  for (const m of allMatches) {
-    for (const b of m.battingStats || []) {
-      if (!b || !b.name) continue;
-      if (
-        !highestIndividualScore ||
-        b.runs > highestIndividualScore.runs ||
-        (b.runs === highestIndividualScore.runs && b.balls < highestIndividualScore.balls)
-      ) {
-        highestIndividualScore = {
-          name: b.name,
-          runs: b.runs,
-          balls: b.balls,
-          fours: b.fours,
-          sixes: b.sixes,
-          isOut: b.isOut,
-          matchId: m._id,
-          matchName: m.name,
-          innings: b.innings,
-        };
-      }
-      const key = `${b.name} (${m.teamA.shortName}/${m.teamB.shortName})`;
-      const prev = playerTotals.get(b.name) || { name: b.name, totalRuns: 0, balls: 0, inningsCount: 0, matches: new Set() };
-      prev.totalRuns += b.runs || 0;
-      prev.balls += b.balls || 0;
-      prev.inningsCount += 1;
-      prev.matches.add(m.name);
-      playerTotals.set(b.name, prev);
+  for (const b of batEntries.values()) {
+    if (
+      !highestIndividualScore ||
+      b.runs > highestIndividualScore.runs ||
+      (b.runs === highestIndividualScore.runs && b.balls < highestIndividualScore.balls)
+    ) {
+      highestIndividualScore = {
+        name: b.name,
+        runs: b.runs,
+        balls: b.balls,
+        fours: b.fours,
+        sixes: b.sixes,
+        isOut: b.isOut,
+        matchId: b.matchId,
+        matchName: b.matchName,
+        cycle: b.cycle,
+        innings: b.innings,
+      };
     }
+    const prev = playerTotals.get(b.name) || {
+      name: b.name,
+      totalRuns: 0,
+      balls: 0,
+      inningsCount: 0,
+      matches: new Set(),
+    };
+    prev.totalRuns += b.runs || 0;
+    prev.balls += b.balls || 0;
+    prev.inningsCount += 1;
+    prev.matches.add(b.matchName);
+    playerTotals.set(b.name, prev);
+  }
 
-    for (const bw of m.bowlingStats || []) {
-      if (!bw || !bw.name) continue;
-      if (
-        !bestBowlingFigures ||
-        bw.wickets > bestBowlingFigures.wickets ||
-        (bw.wickets === bestBowlingFigures.wickets && bw.runsConceded < bestBowlingFigures.runsConceded)
-      ) {
-        bestBowlingFigures = {
-          name: bw.name,
-          wickets: bw.wickets,
-          runsConceded: bw.runsConceded,
-          overs: formatOvers(bw.legalBalls),
-          economy: calculateRunRate(bw.runsConceded, bw.legalBalls),
-          matchId: m._id,
-          matchName: m.name,
-          innings: bw.innings,
-        };
-      }
+  for (const bw of bowlEntries.values()) {
+    if (
+      !bestBowlingFigures ||
+      bw.wickets > bestBowlingFigures.wickets ||
+      (bw.wickets === bestBowlingFigures.wickets && bw.runsConceded < bestBowlingFigures.runsConceded)
+    ) {
+      bestBowlingFigures = {
+        name: bw.name,
+        wickets: bw.wickets,
+        runsConceded: bw.runsConceded,
+        overs: formatOvers(bw.legalBalls),
+        economy: calculateRunRate(bw.runsConceded, bw.legalBalls),
+        matchId: bw.matchId,
+        matchName: bw.matchName,
+        cycle: bw.cycle,
+        innings: bw.innings,
+      };
     }
+    const prev = bowlerTotals.get(bw.name) || {
+      name: bw.name,
+      totalWickets: 0,
+      runsConceded: 0,
+      legalBalls: 0,
+      inningsCount: 0,
+    };
+    prev.totalWickets += bw.wickets || 0;
+    prev.runsConceded += bw.runsConceded || 0;
+    prev.legalBalls += bw.legalBalls || 0;
+    prev.inningsCount += 1;
+    bowlerTotals.set(bw.name, prev);
   }
 
   const mostRunsPlayer =
@@ -606,6 +835,20 @@ async function buildHistoricalContext(allMatches) {
             balls: p.balls,
             inningsCount: p.inningsCount,
             matchesCount: p.matches.size,
+          }))[0]
+      : null;
+
+  const mostWicketsBowler =
+    bowlerTotals.size > 0
+      ? Array.from(bowlerTotals.values())
+          .sort((a, b) => b.totalWickets - a.totalWickets || a.runsConceded - b.runsConceded)
+          .map((bw) => ({
+            name: bw.name,
+            totalWickets: bw.totalWickets,
+            runsConceded: bw.runsConceded,
+            overs: formatOvers(bw.legalBalls),
+            economy: calculateRunRate(bw.runsConceded, bw.legalBalls),
+            inningsCount: bw.inningsCount,
           }))[0]
       : null;
 
@@ -637,6 +880,7 @@ async function buildHistoricalContext(allMatches) {
     highestIndividualScore,
     mostRunsPlayer,
     bestBowlingFigures,
+    mostWicketsBowler,
     lastCompletedMatch,
     liveMatches,
     upcomingMatches,
@@ -645,12 +889,237 @@ async function buildHistoricalContext(allMatches) {
 }
 
 /**
+ * Deterministic backend lookup helpers — guaranteed accurate without Gemini.
+ */
+function getKnownPlayerNamesFromCtx(ctx) {
+  const names = new Set();
+  for (const list of [
+    ctx?.roster?.teamA,
+    ctx?.roster?.teamB,
+    ctx?.roster?.bowlersA,
+    ctx?.roster?.bowlersB,
+  ]) {
+    if (Array.isArray(list)) list.forEach((n) => n && names.add(String(n).trim()));
+  }
+  for (const b of ctx?.battingStats || []) if (b?.name) names.add(b.name.trim());
+  for (const bw of ctx?.bowlingStats || []) if (bw?.name) names.add(bw.name.trim());
+  if (ctx?.currentPlayers?.striker) names.add(ctx.currentPlayers.striker.trim());
+  if (ctx?.currentPlayers?.nonStriker) names.add(ctx.currentPlayers.nonStriker.trim());
+  if (ctx?.currentPlayers?.bowler) names.add(ctx.currentPlayers.bowler.trim());
+  return Array.from(names);
+}
+
+function findMentionedPlayer(question, knownNames) {
+  const qNorm = normalizeText(question);
+  const qTokens = new Set(qNorm.split(' ').filter(Boolean));
+  const ambiguousLastNames = new Set(['singh', 'sharma', 'kumar', 'khan', 'ali', 'patel', 'shah', 'smith', 'taylor', 'marsh', 'green', 'white', 'brown', 'king', 'head', 'stokes']);
+
+  // Prefer full-name matches first
+  const sorted = [...knownNames].sort((a, b) => b.length - a.length);
+  for (const name of sorted) {
+    const nNorm = normalizeText(name);
+    if (!nNorm) continue;
+    if (qNorm.includes(nNorm)) return name;
+  }
+  // Then unambiguous single last-name / unique token matches (>= 4 chars)
+  for (const name of sorted) {
+    const parts = normalizeText(name).split(' ').filter((p) => p.length >= 4);
+    const last = parts[parts.length - 1];
+    if (last && !ambiguousLastNames.has(last) && qTokens.has(last)) {
+      return name;
+    }
+  }
+  return null;
+}
+
+/**
+ * Detect if the user asks about a specific unknown player (e.g., "Shane Warne", "Sachin Tendulkar")
+ * not present in the squad/stored stats so we explicitly refuse instead of returning team stats.
+ */
+function hasUnknownPlayerMention(question, knownNames) {
+  const q = String(question || '').trim();
+  const knownNorm = knownNames.map((n) => normalizeText(n)).filter(Boolean);
+  const knownTokens = new Set(knownNorm.flatMap((n) => n.split(' ')));
+
+  // Skip words commonly capitalized at start/inside cricket questions
+  const stopWords = new Set([
+    'what', 'which', 'who', 'when', 'where', 'how', 'why', 'tell', 'show', 'give', 'find', 'check',
+    'current', 'live', 'upcoming', 'completed', 'previous', 'last', 'next', 'match', 'matches',
+    'score', 'runs', 'run', 'rate', 'wicket', 'wickets', 'over', 'overs', 'ball', 'balls', 'team',
+    'india', 'australia', 'england', 'pakistan', 'south', 'africa', 'new', 'zealand', 'sri', 'lanka',
+    'west', 'indies', 'bangladesh', 'afghanistan', 'mumbai', 'chennai', 'indians', 'super', 'kings',
+    'royal', 'challengers', 'bangalore', 'kolkata', 'knight', 'riders', 'delhi', 'capitals',
+    'rajasthan', 'royals', 'punjab', 'sunrisers', 'hyderabad', 'gujarat', 'titans', 'lucknow',
+    'giants', 'innings', 'batting', 'bowling', 'batter', 'bowler', 'striker', 'highest', 'most',
+    'best', 'top', 'scorer', 'total', 'target', 'chase', 'krikbuzz', 'stored', 'data', 'stats',
+    'status', 'summary', 'result', 'today', 'yesterday', 'abhi', 'batao', 'kitne', 'kitna', 'kaun',
+    'kaise', 'kahan', 'kaisa', 'sabse', 'zyada', 'jyada', 'mein', 'aur', 'hai', 'hain', 'tha',
+    'kar', 'rahe', 'raha', 'please', 'sir', 'bro', 'all', 'the', 'for', 'did', 'has', 'have', 'was',
+    'test', 'odi', 't20', 't20i', 'ipl', 'icc', 'drs', 'lbw', 'powerplay', 'super', 'free', 'hit',
+  ]);
+
+  // Match two-word proper names like "Shane Warne" or "Ricky Ponting"
+  const pairs = q.match(/\b([A-Z][a-z]{2,})\s+([A-Z][a-z]{2,})\b/g) || [];
+  for (const pair of pairs) {
+    const words = pair.toLowerCase().split(/\s+/);
+    if (words.every((w) => stopWords.has(w))) continue;
+    const pairNorm = normalizeText(pair);
+    if (knownNorm.some((kn) => kn.includes(pairNorm) || pairNorm.includes(kn))) continue;
+    if (words.every((w) => knownTokens.has(w))) continue;
+    // Unknown proper name (not a team/common phrase)
+    if (words.some((w) => !stopWords.has(w))) {
+      return pair;
+    }
+  }
+
+  // Also catch lowercase well-known non-squad asks like "shane warne kitne wicket"
+  const knownExternalPlayers = [
+    'shane warne', 'sachin tendulkar', 'donald bradman', 'don bradman', 'ricky ponting',
+    'brian lara', 'muttiah muralitharan', 'wasim akram', 'viv richards', 'glenn mcgrath',
+    'jacques kallis', 'ms dhoni', 'mahendra singh dhoni', 'ab de villiers', 'brendon mccullum',
+    'kumar sangakkara', 'rahul dravid', 'sourav ganguly', 'kapil dev', 'sunil gavaskar',
+  ];
+  const qNorm = normalizeText(q);
+  for (const ext of knownExternalPlayers) {
+    if (qNorm.includes(ext) && !knownNorm.some((kn) => kn.includes(ext))) {
+      return ext;
+    }
+  }
+
+  return null;
+}
+
+function batterStats(name, ctx) {
+  const nNorm = normalizeText(name);
+  const rows = (ctx?.battingStats || []).filter((b) => normalizeText(b.name) === nNorm);
+  if (rows.length === 0) return null;
+  const latest = rows[rows.length - 1];
+  return {
+    name: latest.name,
+    innings: latest.innings,
+    runs: latest.runs || 0,
+    balls: latest.balls || 0,
+    fours: latest.fours || 0,
+    sixes: latest.sixes || 0,
+    isOut: Boolean(latest.isOut),
+    dismissalText: latest.dismissalText || (latest.isOut ? 'out' : 'not out'),
+    strikeRate: latest.balls > 0 ? ((latest.runs / latest.balls) * 100).toFixed(2) : '0.00',
+  };
+}
+
+function bowlerStats(name, ctx) {
+  const nNorm = normalizeText(name);
+  const rows = (ctx?.bowlingStats || []).filter((bw) => normalizeText(bw.name) === nNorm);
+  if (rows.length === 0) return null;
+  const latest = rows[rows.length - 1];
+  return {
+    name: latest.name,
+    innings: latest.innings,
+    wickets: latest.wickets || 0,
+    runsConceded: latest.runsConceded || 0,
+    legalBalls: latest.legalBalls || 0,
+    overs: formatOvers(latest.legalBalls || 0),
+    economy: calculateRunRate(latest.runsConceded || 0, latest.legalBalls || 0),
+  };
+}
+
+function topScorer(scope, teamObj, hist, ctx) {
+  if (scope === 'all' && hist) {
+    return hist.highestIndividualScore || hist.mostRunsPlayer || null;
+  }
+  if (!ctx) return null;
+  let pool = [...(ctx.battingStats || [])];
+  if (teamObj && ctx.roster) {
+    const isTeamA = normalizeText(teamObj.name) === normalizeText(ctx.teamA?.name);
+    const squad = new Set(
+      (isTeamA ? ctx.roster.teamA : ctx.roster.teamB || []).map((n) => normalizeText(n))
+    );
+    pool = pool.filter((b) => squad.has(normalizeText(b.name)));
+  }
+  if (pool.length === 0) return null;
+  const best = pool.sort((a, b) => (b.runs || 0) - (a.runs || 0) || (a.balls || 0) - (b.balls || 0))[0];
+  return {
+    name: best.name,
+    runs: best.runs || 0,
+    balls: best.balls || 0,
+    fours: best.fours || 0,
+    sixes: best.sixes || 0,
+    isOut: Boolean(best.isOut),
+    innings: best.innings,
+    strikeRate: best.balls > 0 ? ((best.runs / best.balls) * 100).toFixed(2) : '0.00',
+  };
+}
+
+function mostWickets(scope, hist, ctx) {
+  if (scope === 'all' && hist) {
+    return hist.bestBowlingFigures || hist.mostWicketsBowler || null;
+  }
+  if (!ctx) return null;
+  const pool = [...(ctx.bowlingStats || [])];
+  if (pool.length === 0) return null;
+  const best = pool.sort(
+    (a, b) => (b.wickets || 0) - (a.wickets || 0) || (a.runsConceded || 0) - (b.runsConceded || 0)
+  )[0];
+  if (!best || (best.legalBalls === 0 && best.wickets === 0)) return null;
+  return {
+    name: best.name,
+    wickets: best.wickets || 0,
+    runsConceded: best.runsConceded || 0,
+    overs: formatOvers(best.legalBalls || 0),
+    economy: calculateRunRate(best.runsConceded || 0, best.legalBalls || 0),
+    innings: best.innings,
+  };
+}
+
+function overRuns(innings, overNumber, ctx) {
+  const innSummary = innings === 2 ? ctx?.innings2 : ctx?.innings1;
+  const breakdown = innSummary?.oversBreakdown || [];
+  return breakdown.find((o) => o.overNumber === overNumber) || null;
+}
+
+function chaseStatus(ctx) {
+  if (!ctx || ctx.currentInnings !== 2 || ctx.target === null || ctx.target === undefined) {
+    return null;
+  }
+  return {
+    battingTeam: ctx.battingTeam,
+    target: ctx.target,
+    score: ctx.score,
+    wickets: ctx.wickets,
+    requiredRuns: ctx.requiredRuns ?? Math.max(0, ctx.target - ctx.score),
+    remainingBalls: ctx.remainingBalls ?? Math.max(0, (ctx.maxOvers || 20) * 6 - ctx.legalBalls),
+    requiredRunRate: ctx.requiredRunRate,
+  };
+}
+
+function currentScore(ctx) {
+  if (!ctx) return null;
+  return {
+    name: ctx.name,
+    status: ctx.status,
+    battingTeam: ctx.battingTeam,
+    score: ctx.score,
+    wickets: ctx.wickets,
+    overs: ctx.overs,
+    runRate: ctx.runRate,
+    teamA: ctx.teamA,
+    teamB: ctx.teamB,
+    resultText: ctx.resultText,
+  };
+}
+
+function lastBallLookup(ctx) {
+  return ctx?.lastBall || null;
+}
+
+/**
  * Deterministic verified fallback for historical questions.
  */
 function answerHistoricalFallback(question, hist, lang) {
   const q = question.toLowerCase();
 
-  if (/(highest\s+(team\s+)?(score|total)|kis\s+team\s+ka\s+(highest|sabse\s+zyada)|kis\s+match\s+mein\s+sabse\s+(zyada|jyada)|sabse\s+(zyada|jyada)\s+(team\s+)?(score|total|runs?\s+bane)|highest\s+total|सबसे\s*ज़्यादा.*स्कोर|सबसे\s*ज्यादा.*स्कोर|उच्चतम.*स्कोर)/.test(q)) {
+  const asksForPlayer = /\b(who|player|batter|batsman|individual|scorer|kis\s+player|kisne)\b/i.test(q);
+  if (!asksForPlayer && /(highest\s+(team\s+)?(score|total)|kis\s+team\s+ka\s+(highest|sabse\s+zyada)|kis\s+match\s+mein\s+sabse\s+(zyada|jyada)|sabse\s+(zyada|jyada)\s+(team\s+)?(score|total|runs?\s+bane)|highest\s+total|सबसे\s*ज़्यादा.*स्कोर|सबसे\s*ज्यादा.*स्कोर|उच्चतम.*स्कोर)/.test(q)) {
     if (/(match\s+total|combined|kis\s+match\s+mein)/.test(q) && hist.highestMatchTotal) {
       const hm = hist.highestMatchTotal;
       return lang === 'hinglish'
@@ -668,8 +1137,12 @@ function answerHistoricalFallback(question, hist, lang) {
     return `${h.team} has the highest team score among stored matches: ${h.score}/${h.wickets} (${h.overs} ov) in ${h.matchName}.`;
   }
 
-  if (/(highest\s+individual|most\s+runs|top\s+scorer|sabse\s+zyada\s+run|sabse\s+jyada\s+run|सबसे\s*ज़्यादा\s*रन|सबसे\s*ज्यादा\s*रन)/.test(q)) {
-    const p = /(individual|single)/.test(q) ? hist.highestIndividualScore : hist.mostRunsPlayer || hist.highestIndividualScore;
+  if (/(highest\s+individual|top\s+scorer|top\s+run\s+scorer|highest\s+score|most\s+runs|sabse\s+zyada\s+run|sabse\s+jyada\s+run|सबसे\s*ज़्यादा\s*रन|सबसे\s*ज्यादा\s*रन)/.test(q)) {
+    // Distinguish cumulative ("most runs across/all stored") vs highest individual score ("top scorer", "highest individual")
+    const wantsCumulative = /\b(total|cumulative|overall|combined|most\s+runs\s+(across|in\s+all))\b/.test(q);
+    const p = wantsCumulative
+      ? hist.mostRunsPlayer || hist.highestIndividualScore
+      : hist.highestIndividualScore || hist.mostRunsPlayer;
     if (!p) return getUnavailableMsg(lang);
     if (p.totalRuns !== undefined) {
       if (lang === 'hindi') {
@@ -680,12 +1153,21 @@ function answerHistoricalFallback(question, hist, lang) {
       }
       return `${p.name} has scored the most runs across stored scorecards with ${p.totalRuns} runs in ${p.inningsCount} innings (${p.balls} balls).`;
     }
-    return `${p.name} has the highest individual score: ${p.runs}${p.isOut ? '' : '*'} (${p.balls} balls) in ${p.matchName}.`;
+    if (lang === 'hindi') {
+      return `सभी संग्रहीत मैचों में सबसे ज़्यादा व्यक्तिगत स्कोर ${p.name} का है: ${p.runs}${p.isOut ? '' : '*'} (${p.balls} गेंदें) — ${p.matchName}।`;
+    }
+    if (lang === 'hinglish') {
+      return `Sabhi stored matches mein top individual scorer ${p.name} hain: ${p.runs}${p.isOut ? '' : '*'} (${p.balls} balls) — ${p.matchName}.`;
+    }
+    return `${p.name} has the highest individual score among all stored matches: ${p.runs}${p.isOut ? '' : '*'} (${p.balls} balls) in ${p.matchName}.`;
   }
 
-  if (/(best\s+(bowling\s+)?figures|most\s+wickets|best\s+bowler)/.test(q)) {
+  if (/(best\s+(bowling\s+)?figures|most\s+wickets|sabse\s+zyada\s+wicket|sabse\s+jyada\s+wicket|best\s+bowler|सबसे\s*ज़्यादा\s*विकेट)/.test(q)) {
     const bw = hist.bestBowlingFigures;
     if (!bw) return getUnavailableMsg(lang);
+    if (lang === 'hinglish') {
+      return `Sabhi stored matches mein best bowling figures ${bw.name} ke hain: ${bw.wickets}/${bw.runsConceded} (${bw.overs} ov, economy ${bw.economy}) — ${bw.matchName}.`;
+    }
     return `${bw.name} has the best bowling figures among stored matches: ${bw.wickets}/${bw.runsConceded} (${bw.overs} ov, economy ${bw.economy}) in ${bw.matchName}.`;
   }
 
@@ -703,14 +1185,91 @@ function answerHistoricalFallback(question, hist, lang) {
 
 /**
  * Deterministic verified fallback for a single match context.
+ * Uses dedicated lookup functions (`batterStats`, `bowlerStats`, `topScorer`,
+ * `mostWickets`, `overRuns`, `chaseStatus`, `currentScore`, `lastBallLookup`)
+ * and validates player names against the match squad before answering.
  */
 function answerSingleMatchFallback(question, ctx, lang) {
   const q = question.toLowerCase();
+  const knownNames = getKnownPlayerNamesFromCtx(ctx);
 
-  // Check if user specifically asked about teamA or teamB's run rate / score
+  // 1. Specific player lookup (e.g., "Virat Kohli score?", "Bumrah kitne wicket?")
+  const mentionedPlayer = findMentionedPlayer(question, knownNames);
+  if (mentionedPlayer) {
+    const wantsBowling = /\b(wicket|wickets|bowling|overs?|economy|econ|conceded|figures|gira|gire)\b/i.test(q);
+    if (wantsBowling) {
+      const bw = bowlerStats(mentionedPlayer, ctx);
+      if (bw) {
+        return lang === 'hinglish'
+          ? `${bw.name} ne ${ctx.name} (Innings ${bw.innings}) mein ${bw.wickets} wicket liye hain (${bw.runsConceded} runs, ${bw.overs} ov, economy ${bw.economy}).`
+          : lang === 'hindi'
+          ? `${bw.name} ने ${ctx.name} (पारी ${bw.innings}) में ${bw.wickets} विकेट लिए हैं (${bw.runsConceded} रन, ${bw.overs} ओवर, इकॉनमी ${bw.economy})।`
+          : `${bw.name} has taken ${bw.wickets} wicket${bw.wickets !== 1 ? 's' : ''} for ${bw.runsConceded} runs in ${bw.overs} overs (economy ${bw.economy}) in ${ctx.name}.`;
+      }
+    }
+    const bat = batterStats(mentionedPlayer, ctx);
+    if (bat) {
+      return lang === 'hinglish'
+        ? `${bat.name} ne ${ctx.name} (Innings ${bat.innings}) mein ${bat.runs}${bat.isOut ? '' : '*'} runs banaye hain (${bat.balls} balls, ${bat.fours}x4, ${bat.sixes}x6, SR ${bat.strikeRate}, ${bat.dismissalText}).`
+        : lang === 'hindi'
+        ? `${bat.name} ने ${ctx.name} (पारी ${bat.innings}) में ${bat.runs}${bat.isOut ? '' : '*'} रन बनाए हैं (${bat.balls} गेंदें, ${bat.fours} चौके, ${bat.sixes} छक्के, स्ट्राइक रेट ${bat.strikeRate})।`
+        : `${bat.name} has scored ${bat.runs}${bat.isOut ? '' : '*'} off ${bat.balls} balls (${bat.fours}x4, ${bat.sixes}x6, SR ${bat.strikeRate}, ${bat.dismissalText}) in ${ctx.name}.`;
+    }
+    const bwFallback = bowlerStats(mentionedPlayer, ctx);
+    if (bwFallback) {
+      return lang === 'hinglish'
+        ? `${bwFallback.name} ne ${ctx.name} (Innings ${bwFallback.innings}) mein ${bwFallback.wickets} wicket liye hain (${bwFallback.runsConceded} runs, ${bwFallback.overs} ov, economy ${bwFallback.economy}).`
+        : `${bwFallback.name} has taken ${bwFallback.wickets} wicket${bwFallback.wickets !== 1 ? 's' : ''} for ${bwFallback.runsConceded} runs in ${bwFallback.overs} overs (economy ${bwFallback.economy}) in ${ctx.name}.`;
+    }
+    // Player is in squad but hasn't batted or bowled yet in the current cycle
+    return lang === 'hinglish'
+      ? `${mentionedPlayer} is match squad mein hain, lekin abhi tak is cycle mein unhone batting ya bowling nahi ki hai.`
+      : `${mentionedPlayer} is in the ${ctx.name} squad, but has not batted or bowled yet in the current cycle.`;
+  }
+
+  // 2. Reject unknown players (e.g., "Shane Warne") — NEVER substitute team score!
+  const unknownPlayer = hasUnknownPlayerMention(question, knownNames);
+  if (unknownPlayer) {
+    return getUnavailableMsg(lang);
+  }
+
+  // Check if user specifically asked about teamA or teamB
   const mentionsA = teamMatchesQuery(ctx.teamA, normalizeText(question));
   const mentionsB = teamMatchesQuery(ctx.teamB, normalizeText(question));
 
+  // 3. Specific over number lookup (e.g., "Over 3 mein kitne run bane?", "3rd over runs")
+  const overNumMatch = q.match(/\bover\s+(\d{1,2})\b|\b(\d{1,2})(?:st|nd|rd|th)\s+over\b/i);
+  if (overNumMatch) {
+    const ovNum = Number.parseInt(overNumMatch[1] || overNumMatch[2], 10);
+    const innHint = /\b(1st|first|innings\s*1|inn\s*1)\b/i.test(q)
+      ? 1
+      : /\b(2nd|second|innings\s*2|inn\s*2)\b/i.test(q)
+      ? 2
+      : ctx.currentInnings;
+    const ov = overRuns(innHint, ovNum, ctx);
+    if (!ov) return getUnavailableMsg(lang);
+    return lang === 'hinglish'
+      ? `${ctx.name} ke Innings ${innHint}, Over ${ov.overNumber} mein ${ov.runs} run bane aur ${ov.wickets} wicket gire (${ov.balls.join(', ')}).`
+      : `In ${ctx.name} (Innings ${innHint}, Over ${ov.overNumber}), ${ov.runs} run${ov.runs !== 1 ? 's' : ''} were scored and ${ov.wickets} wicket${ov.wickets !== 1 ? 's' : ''} fell (${ov.balls.join(', ')}).`;
+  }
+
+  // 4. Chase status / target / required run rate
+  if (/\b(target|chase|chasing|need|needs|required|rrr|kitne\s+run\s+chahiye|kitni\s+ball)\b/i.test(q)) {
+    const cs = chaseStatus(ctx);
+    if (!cs) {
+      if (ctx.currentInnings === 1) {
+        return lang === 'hinglish'
+          ? `${ctx.name} mein abhi 1st innings chal rahi hai (${ctx.battingTeam} ${ctx.score}/${ctx.wickets} in ${ctx.overs} ov). Target 2nd innings mein set hoga.`
+          : `${ctx.name} is still in the 1st innings (${ctx.battingTeam} ${ctx.score}/${ctx.wickets} in ${ctx.overs} overs), so no chase target has been set yet.`;
+      }
+      return getUnavailableMsg(lang);
+    }
+    return lang === 'hinglish'
+      ? `${cs.battingTeam} ko ${cs.remainingBalls} balls mein ${cs.requiredRuns} run chahiye (Target ${cs.target}, RRR ${cs.requiredRunRate || '—'}).`
+      : `${cs.battingTeam} need ${cs.requiredRuns} run${cs.requiredRuns !== 1 ? 's' : ''} in ${cs.remainingBalls} ball${cs.remainingBalls !== 1 ? 's' : ''} (Target ${cs.target}, RRR ${cs.requiredRunRate || '—'}).`;
+  }
+
+  // 5. Run rate
   if (/run\s*rate|\bcrr\b/.test(q)) {
     if (mentionsA && !mentionsB) {
       return lang === 'hinglish'
@@ -730,6 +1289,7 @@ function answerSingleMatchFallback(question, ctx, lang) {
       : `The current run rate is ${ctx.runRate} runs per over (${ctx.battingTeam} ${ctx.score}/${ctx.wickets} in ${ctx.overs} overs).`;
   }
 
+  // 6. Last completed over
   if (/last\s+over|previous\s+over|pichla\s+over/.test(q)) {
     const o = ctx.lastCompletedOver;
     if (!o) return getUnavailableMsg(lang);
@@ -738,21 +1298,38 @@ function answerSingleMatchFallback(question, ctx, lang) {
       : `In the last completed over (Over ${o.overNumber}) of ${ctx.name}, ${o.runs} run${o.runs !== 1 ? 's' : ''} were scored and ${o.wickets} wicket${o.wickets !== 1 ? 's' : ''} fell (${o.balls.join(', ')}).`;
   }
 
+  // 7. Last / previous ball
   if (/last\s+ball|previous\s+ball|latest\s+ball|pichli\s+ball/.test(q)) {
-    if (!ctx.lastBall) return getUnavailableMsg(lang);
-    return `Previous ball (#${ctx.lastBall.seq}, ${ctx.lastBall.overText} ov): ${ctx.lastBall.description}`;
+    const lb = lastBallLookup(ctx);
+    if (!lb) return getUnavailableMsg(lang);
+    return `Previous ball (#${lb.seq}, ${lb.overText} ov): ${lb.description}`;
   }
 
+  // 8. Most wickets / best bowler — MUST return bowler stats, NEVER combined team wickets!
+  if (/best\s+bowler|leading\s+bowler|most\s+wickets|sabse\s+zyada\s+wicket|sabse\s+jyada\s+wicket|bowling\s+figures|who\s+took\s+(the\s+)?most\s+wickets|kis\s+bowler\s+ne/.test(q)) {
+    const bw = mostWickets('single', null, ctx);
+    if (!bw) return getUnavailableMsg(lang);
+    return lang === 'hinglish'
+      ? `${ctx.name} mein ${bw.name} ne sabse zyada ${bw.wickets} wicket liye hain (${bw.runsConceded} runs, ${bw.overs} ov, economy ${bw.economy}).`
+      : `${bw.name} has the most wickets in ${ctx.name}: ${bw.wickets}/${bw.runsConceded} in ${bw.overs} overs (economy ${bw.economy}).`;
+  }
+
+  // 9. Total wickets in match
   if (/wicket|gire/.test(q)) {
     return `${ctx.name}: ${ctx.totalWicketsInMatch} total wickets (${ctx.teamA.name} lost ${ctx.teamA.wickets}, ${ctx.teamB.name} lost ${ctx.teamB.wickets}).`;
   }
 
-  if (/top\s+scorer|highest\s+runs|sabse\s+zyada\s+run|most\s+runs/.test(q)) {
-    const b = ctx.topBatter || ctx.innings1?.topBatter;
-    if (!b || ctx.totalBallsStored === 0 || (b.runs === 0 && b.balls === 0)) return getUnavailableMsg(lang);
-    return `${b.name} top-scored with ${b.runs}${b.isOut ? '' : '*'} off ${b.balls} balls (${b.fours}x4, ${b.sixes}x6, SR ${b.strikeRate}) in ${ctx.name}.`;
+  // 10. Top scorer (supports optional team filter)
+  if (/top\s+scorer|highest\s+(individual\s+)?(score|runs)|sabse\s+zyada\s+run|sabse\s+jyada\s+run|most\s+runs/.test(q)) {
+    const teamFilter = mentionsA && !mentionsB ? ctx.teamA : mentionsB && !mentionsA ? ctx.teamB : null;
+    const b = topScorer('single', teamFilter, null, ctx);
+    if (!b || (b.runs === 0 && b.balls === 0)) return getUnavailableMsg(lang);
+    return lang === 'hinglish'
+      ? `${b.name} ${teamFilter ? `(${teamFilter.name}) ` : ''}top scorer hain: ${b.runs}${b.isOut ? '' : '*'} runs (${b.balls} balls, ${b.fours}x4, ${b.sixes}x6, SR ${b.strikeRate}) in ${ctx.name}.`
+      : `${b.name}${teamFilter ? ` (${teamFilter.name})` : ''} top-scored with ${b.runs}${b.isOut ? '' : '*'} off ${b.balls} balls (${b.fours}x4, ${b.sixes}x6, SR ${b.strikeRate}) in ${ctx.name}.`;
   }
 
+  // 11. Currently batting
   if (
     !/\b(average|avg|career|century|centuries|hundreds|fifties|ranking|stats?|statistics|history|historical|record|records)\b/.test(q) &&
     /\b(who(?:'s|\s+is|\s+are)?\s+(?:currently\s+)?batting|kaun\s+(?:batting|khel)(?:\s+kar)?\s+rah[aei]|abhi\s+batting|batting\s+kar\s+rah[aei]|currently\s+batting|current\s+batters?|on\s+strike|striker|non[-\s]?striker|crease|batting\s+pair|batting\s+team|which\s+team\s+is\s+batting|khel\s+rah[aei])\b/.test(q) &&
@@ -765,9 +1342,10 @@ function answerSingleMatchFallback(question, ctx, lang) {
       : `In ${ctx.name}, ${cp.striker} (striker) and ${cp.nonStriker || 'partner'} are currently batting against ${cp.bowler || 'the bowler'}.`;
   }
 
+  // 12. Top performers
   if (/\b(perform|performer|achha|accha|star)\b/.test(q)) {
-    const b = ctx.topBatter || ctx.innings1?.topBatter;
-    const bw = ctx.bestBowler || ctx.innings1?.bestBowler;
+    const b = topScorer('single', null, null, ctx);
+    const bw = mostWickets('single', null, ctx);
     if (!b && !bw) return getUnavailableMsg(lang);
     const parts = [];
     if (b) parts.push(`${b.name} (${b.runs} off ${b.balls} balls)`);
@@ -775,12 +1353,7 @@ function answerSingleMatchFallback(question, ctx, lang) {
     return `Top performers in ${ctx.name}: ${parts.join(' and ')}.`;
   }
 
-  if (/best\s+bowler|leading\s+bowler|most\s+wickets|bowling\s+figures/.test(q)) {
-    const bw = ctx.bestBowler || ctx.innings1?.bestBowler;
-    if (!bw) return getUnavailableMsg(lang);
-    return `${bw.name} recorded ${bw.wickets}/${bw.runsConceded} in ${bw.overs} overs (economy ${bw.economy}) in ${ctx.name}.`;
-  }
-
+  // 13. Current score / match summary / schedule
   if (/score|status|summary|result|jeeta|win|batao|kab|start|schedule|time/.test(q)) {
     if (ctx.status === 'upcoming') {
       const when = ctx.scheduledAtIST || (ctx.scheduledAt ? new Date(ctx.scheduledAt).toLocaleString() : 'TBD');
@@ -790,8 +1363,9 @@ function answerSingleMatchFallback(question, ctx, lang) {
         ? `${ctx.name} अभी आगामी (UPCOMING) मैच है। निर्धारित समय: ${when}।`
         : `${ctx.name} is an UPCOMING match scheduled to start at ${when}.`;
     }
-    const base = `${ctx.name} (${ctx.status.toUpperCase()}): ${ctx.teamA.name} ${ctx.teamA.score}/${ctx.teamA.wickets} (${ctx.teamA.overs} ov) vs ${ctx.teamB.name} ${ctx.teamB.score}/${ctx.teamB.wickets} (${ctx.teamB.overs} ov).`;
-    return ctx.resultText ? `${base} Result: ${ctx.resultText}.` : base;
+    const cs = currentScore(ctx);
+    const base = `${cs.name} (${cs.status.toUpperCase()}): ${cs.teamA.name} ${cs.teamA.score}/${cs.teamA.wickets} (${cs.teamA.overs} ov) vs ${cs.teamB.name} ${cs.teamB.score}/${cs.teamB.wickets} (${cs.teamB.overs} ov).`;
+    return cs.resultText ? `${base} Result: ${cs.resultText}.` : base;
   }
 
   return getUnavailableMsg(lang);
@@ -895,7 +1469,7 @@ async function askMatch(matchId, question, options = {}) {
   const greetingType = detectGreetingType(cleanQ);
   if (greetingType) {
     let answer = getDeterministicGreeting(greetingType, lang);
-    if (gemini.isConfigured()) {
+    if (gemini.isConfigured() && gemini.isAvailable()) {
       try {
         const langInstr =
           lang === 'hindi'
@@ -905,7 +1479,7 @@ async function askMatch(matchId, question, options = {}) {
             : 'Reply naturally in friendly concise English.';
         answer = await gemini.generateText(
           `You are Krikbuzz AI (NEVER say Cricbuzz), a friendly cricket assistant. Respond briefly (1-2 sentences) to the user's casual message. ${langInstr}\nUser: ${cleanQ}`,
-          { timeoutMs: 5000, temperature: 0.4 }
+          { timeoutMs: 5000, temperature: 0.4, maxRetries: 0 }
         );
       } catch {
         // Keep deterministic greeting
@@ -973,7 +1547,7 @@ async function askMatch(matchId, question, options = {}) {
 
   if (isGeneralCricket && queryMatches.length === 0) {
     let answer = getGeneralCricketFallback(cleanQ, lang);
-    if (gemini.isConfigured()) {
+    if (gemini.isConfigured() && gemini.isAvailable()) {
       try {
         const langInstr =
           lang === 'hindi'
@@ -983,7 +1557,7 @@ async function askMatch(matchId, question, options = {}) {
             : 'Reply concisely in clear English.';
         answer = await gemini.generateText(
           `You are Krikbuzz AI. Answer this general cricket rules/terminology question accurately in 1-3 sentences. Do NOT mention stored match data unless asked. ${langInstr}\nQuestion: ${cleanQ}`,
-          { timeoutMs: 5000, temperature: 0.2 }
+          { timeoutMs: 5000, temperature: 0.2, maxRetries: 0 }
         );
       } catch {
         // Keep accurate deterministic cricket explanation
@@ -1202,9 +1776,9 @@ async function askMatch(matchId, question, options = {}) {
     }
   }
 
-  // 5. Generate natural, grounded response with Gemini
+  // 5. Generate natural, grounded response with Gemini (skipped cleanly if circuit open)
   let finalAnswer = fallbackAnswer;
-  if (gemini.isConfigured() && verifiedPayload) {
+  if (gemini.isConfigured() && gemini.isAvailable() && verifiedPayload) {
     try {
       const langInstruction =
         lang === 'hindi'
@@ -1286,5 +1860,14 @@ module.exports = {
   detectLanguage,
   detectGreetingType,
   resolveMatchesFromQuery,
+  batterStats,
+  bowlerStats,
+  topScorer,
+  mostWickets,
+  overRuns,
+  chaseStatus,
+  currentScore,
+  lastBallLookup,
+  hasUnknownPlayerMention,
   UNAVAILABLE_MESSAGE: UNAVAILABLE_EN,
 };

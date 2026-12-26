@@ -9,9 +9,25 @@ const adminRoutes = require('./routes/adminRoutes');
 const pushRoutes = require('./routes/pushRoutes');
 const voiceRoutes = require('./routes/voiceRoutes');
 const { errorHandler } = require('./middleware/errorHandler');
+const HttpError = require('./utils/httpError');
 
 function createApp() {
   const app = express();
+
+  // Trust the single reverse proxy hop (Railway / Vercel) in production so req.ip
+  // resolves the proxy-appended client IP without letting direct dev/test clients spoof x-forwarded-for.
+  app.set('trust proxy', env.NODE_ENV === 'production' ? 1 : false);
+
+  // Baseline security headers (zero extra dependencies, Helmet-equivalent defaults)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'camera=(), geolocation=()');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none';");
+    next();
+  });
 
   const allowedOrigins = env.CLIENT_URL.split(',').map((o) => o.trim()).filter(Boolean);
   app.use(
@@ -22,7 +38,7 @@ function createApp() {
         if (allowedOrigins.includes(origin) || env.NODE_ENV !== 'production') {
           return cb(null, true);
         }
-        return cb(new Error('CORS origin blocked'));
+        return cb(new HttpError(403, 'CORS origin blocked'));
       },
       credentials: true,
     })

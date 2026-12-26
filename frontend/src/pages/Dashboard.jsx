@@ -39,15 +39,24 @@ export default function Dashboard() {
     };
   }, [activeMatchId]);
 
-  // Featured Match strictly follows the LIVE match first, never a completed match when one is live!
-  const featured = liveMatches[0] || activeMatch || matches[0];
+  // Featured match prefers live matches, then the always-live 'demo' match during brief cycle resets,
+  // and never mislabels an upcoming match as LIVE.
+  const demoMatch = matches.find((m) => m.id === 'demo');
+  const featured =
+    liveMatches[0] ||
+    (demoMatch && demoMatch.status !== 'upcoming' ? demoMatch : null) ||
+    (activeMatch && activeMatch.status !== 'upcoming' ? activeMatch : null) ||
+    demoMatch ||
+    activeMatch ||
+    matches[0];
 
   const myEntry = leaderboard.find((r) => r.userId === user?.id);
   const myPoints = myEntry?.totalPoints || 0;
   const myRank = myEntry ? `#${myEntry.rank}` : '—';
-  const correctCount = predictions.filter((p) => p.status === 'settled' && p.points === 10).length;
-  const settledCount = predictions.filter((p) => p.status === 'settled').length;
-  const accuracy = settledCount > 0 ? Math.round((correctCount / settledCount) * 100) : 0;
+  const correctCount = myEntry?.correctPredictions ?? 0;
+  const totalPredCount = myEntry?.totalPredictions ?? 0;
+  const accuracy =
+    totalPredCount > 0 ? Math.round((correctCount / totalPredCount) * 100) : 0;
 
   return (
     <FanLayout title="Match Dashboard">
@@ -121,7 +130,7 @@ export default function Dashboard() {
                   to={`/matches/${featured.id}`}
                   className="inline-flex items-center gap-gutter-sm px-gutter-md py-2 rounded-DEFAULT bg-primary text-on-primary font-label text-label-lg hover:opacity-90 transition-opacity duration-state-change"
                 >
-                  <span>View Live Match</span>
+                  <span>{featured.status === 'live' ? 'View Live Match' : 'View Match'}</span>
                   <IconArrowRight className="w-4 h-4" />
                 </Link>
               </div>
@@ -371,7 +380,7 @@ export default function Dashboard() {
                         />
                         <div className="min-w-0">
                           <p className="font-title text-title-md text-on-surface truncate">
-                            Innings {p.innings} · Over {p.over + 1} (index {p.over})
+                            Innings {p.innings} · Over {p.over + 1}
                           </p>
                           <p className="font-body text-body-sm text-on-surface-variant">
                             Pick: {formatBucketLabel(p.bucket)}

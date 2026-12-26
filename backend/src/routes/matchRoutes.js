@@ -49,17 +49,17 @@ function enrichMatch(doc) {
     isSimulatorRunning: simulatorService.isRunning(m._id),
     teamA: m.teamA
       ? {
-          ...m.teamA,
-          overs: formatOvers(m.teamA.legalBalls),
-          runRate: calculateRunRate(m.teamA.score, m.teamA.legalBalls),
-        }
+        ...m.teamA,
+        overs: formatOvers(m.teamA.legalBalls),
+        runRate: calculateRunRate(m.teamA.score, m.teamA.legalBalls),
+      }
       : m.teamA,
     teamB: m.teamB
       ? {
-          ...m.teamB,
-          overs: formatOvers(m.teamB.legalBalls),
-          runRate: calculateRunRate(m.teamB.score, m.teamB.legalBalls),
-        }
+        ...m.teamB,
+        overs: formatOvers(m.teamB.legalBalls),
+        runRate: calculateRunRate(m.teamB.score, m.teamB.legalBalls),
+      }
       : m.teamB,
   };
 }
@@ -67,7 +67,11 @@ function enrichMatch(doc) {
 // GET /api/matches
 router.get('/', async (_req, res, next) => {
   try {
-    const matches = await Match.find().sort({ status: 1, scheduledAt: -1 });
+    // Exclude heavy scorecard/history arrays from list polling — full details stay on GET /api/matches/:id
+    const matches = await Match.find()
+      .select('-roster -battingStats -bowlingStats -fallOfWickets -completedCycles -__v')
+      .sort({ status: 1, scheduledAt: -1 })
+      .lean();
     // Strictly prioritize LIVE first, then UPCOMING, then COMPLETED
     const order = { live: 0, upcoming: 1, completed: 2 };
     const sorted = matches
@@ -91,7 +95,7 @@ router.get('/', async (_req, res, next) => {
 // GET /api/matches/:id
 router.get('/:id', async (req, res, next) => {
   try {
-    const match = await Match.findById(req.params.id);
+    const match = await Match.findById(req.params.id).select('-__v').lean();
     if (!match) throw new HttpError(404, 'Match not found');
     res.json({ match: enrichMatch(match) });
   } catch (err) {
@@ -99,30 +103,46 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
-// GET /api/matches/:id/balls?since=<seq>
+// GET /api/matches/:id/balls?since=<seq>&limit=<n>
 router.get('/:id/balls', async (req, res, next) => {
   try {
     const matchId = req.params.id;
-    const match = await Match.findById(matchId).select('_id').lean();
+    const match = await Match.findById(matchId).select('_id completedCycles').lean();
     if (!match) throw new HttpError(404, 'Match not found');
 
     const rawSince = req.query.since;
-    const since =
-      rawSince === undefined || rawSince === ''
-        ? 0
-        : Number.parseInt(String(rawSince), 10);
-
-    if (!Number.isInteger(since) || since < 0) {
-      throw new HttpError(400, 'since query parameter must be a non-negative integer');
+    let since;
+    if (rawSince === undefined || rawSince === '') {
+      // Default to active cycle start sequence so fresh loads never download thousands of old demo balls
+      const cycles = Array.isArray(match.completedCycles) ? match.completedCycles : [];
+      since = cycles.length > 0 ? Number(cycles[cycles.length - 1]?.endSeq) || 0 : 0;
+    } else {
+      const sinceStr = String(rawSince).trim();
+      if (!/^\d+$/.test(sinceStr)) {
+        throw new HttpError(400, 'since query parameter must be a non-negative integer');
+      }
+      since = Number.parseInt(sinceStr, 10);
     }
 
-    const ballDocs = await Ball.find({
+    const rawLimit = req.query.limit;
+    let limit = null;
+    if (rawLimit !== undefined && rawLimit !== '') {
+      const limitStr = String(rawLimit).trim();
+      if (!/^\d+$/.test(limitStr) || Number.parseInt(limitStr, 10) < 1) {
+        throw new HttpError(400, 'limit query parameter must be a positive integer');
+      }
+      limit = Math.min(1000, Number.parseInt(limitStr, 10));
+    }
+
+    let query = Ball.find({
       matchId,
       seq: { $gt: since },
-    })
-      .sort({ seq: 1 })
-      .lean();
+    }).sort({ seq: 1 });
+    if (limit !== null) {
+      query = query.limit(limit);
+    }
 
+    const ballDocs = await query.lean();
     const balls = ballDocs.map(formatBallEvent);
     res.json({ balls });
   } catch (err) {
@@ -130,10 +150,37 @@ router.get('/:id/balls', async (req, res, next) => {
   }
 });
 
-// GET /api/matches/:id/commentaries
+// GET /api/matches/:id/commentaries?since=<seq>&limit=<n>
 router.get('/:id/commentaries', async (req, res, next) => {
   try {
-    const commentaries = await commentaryService.getCommentaries(req.params.id);
+    const matchId = req.params.id;
+    const rawSince = req.query.since;
+    let since = 0;
+    if (rawSince === undefined || rawSince === '') {
+      // Default to active cycle start sequence so fresh loads never pull thousands of old demo commentaries
+      const match = await Match.findById(matchId).select('_id completedCycles').lean();
+      if (!match) throw new HttpError(404, 'Match not found');
+      const cycles = Array.isArray(match.completedCycles) ? match.completedCycles : [];
+      since = cycles.length > 0 ? Number(cycles[cycles.length - 1]?.endSeq) || 0 : 0;
+    } else {
+      const sinceStr = String(rawSince).trim();
+      if (!/^\d+$/.test(sinceStr)) {
+        throw new HttpError(400, 'since query parameter must be a non-negative integer');
+      }
+      since = Number.parseInt(sinceStr, 10);
+    }
+
+    const rawLimit = req.query.limit;
+    let limit = null;
+    if (rawLimit !== undefined && rawLimit !== '') {
+      const limitStr = String(rawLimit).trim();
+      if (!/^\d+$/.test(limitStr) || Number.parseInt(limitStr, 10) < 1) {
+        throw new HttpError(400, 'limit query parameter must be a positive integer');
+      }
+      limit = Math.min(1000, Number.parseInt(limitStr, 10));
+    }
+
+    const commentaries = await commentaryService.getCommentaries(matchId, { since, limit });
     res.json({ commentaries });
   } catch (err) {
     next(err);

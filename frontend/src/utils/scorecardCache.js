@@ -54,10 +54,20 @@ function writeAllSnapshots(all, storage) {
   }
 }
 
+export function hasScorecardFields(match) {
+  return Boolean(
+    match &&
+      typeof match === 'object' &&
+      Array.isArray(match.battingStats) &&
+      Array.isArray(match.bowlingStats)
+  );
+}
+
 /**
  * Persist a bounded offline scorecard snapshot for a single match.
  * - Keeps at most MAX_CACHED_BALLS (250) most recent balls (sorted ascending by seq).
  * - Keeps at most MAX_CACHED_MATCHES (5) most recently updated match snapshots.
+ * - Refuses to overwrite a richer cached snapshot with an incomplete list-projection match.
  * - Safely ignores quota/unavailable storage errors.
  */
 export function saveScorecardSnapshot(
@@ -66,6 +76,12 @@ export function saveScorecardSnapshot(
   storage = getDefaultStorage()
 ) {
   if (!matchId || !match || !storage) return null;
+
+  const all = readAllSnapshots(storage);
+  const existing = all[String(matchId)];
+  if (!hasScorecardFields(match) && existing && hasScorecardFields(existing.match)) {
+    return existing;
+  }
 
   const sortedBalls = Array.isArray(balls)
     ? [...balls]
@@ -98,11 +114,11 @@ export function saveScorecardSnapshot(
     savedAt: Date.now(),
   };
 
-  const all = readAllSnapshots(storage);
-  all[String(matchId)] = snapshot;
+  const allUpdated = all;
+  allUpdated[String(matchId)] = snapshot;
 
   // Enforce maximum 5 recent match snapshots (LRU eviction by savedAt)
-  const sortedEntries = Object.entries(all).sort(
+  const sortedEntries = Object.entries(allUpdated).sort(
     (a, b) => (b[1]?.savedAt || 0) - (a[1]?.savedAt || 0)
   );
   const bounded = Object.fromEntries(sortedEntries.slice(0, MAX_CACHED_MATCHES));

@@ -8,7 +8,7 @@ import { getWebSocketUrl } from '../services/api';
  *  - Automatically reconnects on drop with backoff, requesting replay from `since=lastSeq`.
  *  - Cleans up sockets and timers on unmount.
  */
-export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady, enabled = true } = {}) {
+export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMatchState, onLeaderboardUpdated, onSummaryReady, initialSince = 0, enabled = true } = {}) {
   const [status, setStatus] = useState('connecting'); // connecting | connected | reconnecting | disconnected
   const [lastSeq, setLastSeq] = useState(0);
 
@@ -41,6 +41,21 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
     }
   }, []);
 
+  const registerSeqs = useCallback((seqs) => {
+    if (!Array.isArray(seqs) || seqs.length === 0) return;
+    let maxSeq = lastSeqRef.current;
+    for (const seq of seqs) {
+      if (typeof seq === 'number') {
+        seenSeqsRef.current.add(seq);
+        if (seq > maxSeq) maxSeq = seq;
+      }
+    }
+    if (maxSeq > lastSeqRef.current) {
+      lastSeqRef.current = maxSeq;
+      setLastSeq(maxSeq);
+    }
+  }, []);
+
   useEffect(() => {
     if (!enabled || !matchId) return undefined;
     mountedRef.current = true;
@@ -49,6 +64,13 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
       if (!mountedRef.current) return;
       if (wsRef.current && wsRef.current.readyState <= 1) {
         wsRef.current.close();
+      }
+
+      // Ensure fresh connects respect the active-cycle boundary (`initialSince`)
+      // instead of requesting `since=0` and replaying thousands of historical cycle balls.
+      if (!isRetry && typeof initialSince === 'number' && initialSince > lastSeqRef.current) {
+        lastSeqRef.current = initialSince;
+        setLastSeq(initialSince);
       }
 
       setStatus(isRetry ? 'reconnecting' : 'connecting');
@@ -134,7 +156,7 @@ export function useMatchWebSocket(matchId, { onBall, onCommentary, onChat, onMat
       }
       setStatus('disconnected');
     };
-  }, [matchId, enabled]);
+  }, [matchId, enabled, initialSince]);
 
-  return { wsStatus: status, lastSeq, registerSeq };
+  return { wsStatus: status, lastSeq, registerSeq, registerSeqs };
 }

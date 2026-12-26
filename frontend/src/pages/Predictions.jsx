@@ -295,7 +295,7 @@ export default function Predictions() {
               </span>
             </div>
             <h2 className="font-headline text-headline-md text-on-surface mt-1">
-              Predict Runs in Over {targetOver + 1} (over index {targetOver})
+              Predict Runs in Over {targetOver + 1}
             </h2>
             <p className="font-body text-body-sm text-on-surface-variant">
               One prediction per user per match, innings, and over. Locked server-side once the over begins.

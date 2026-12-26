@@ -377,7 +377,7 @@ async function getOrGenerateInningsSummary(
     let finalSummary = summaryText;
     let source = 'computed';
 
-    if (gemini.isConfigured() && balls.length > 0) {
+    if (gemini.isConfigured() && gemini.isAvailable() && balls.length > 0) {
       try {
         const prompt = [
           'Rewrite this factual cricket innings summary in 1-2 crisp broadcast sentences.',

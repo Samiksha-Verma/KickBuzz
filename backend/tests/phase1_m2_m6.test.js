@@ -401,10 +401,13 @@ test('M2 & M6-A isolated database integrity and commentary tests', async (t) => 
 
     let capturedPrompt = '';
     try {
+      const { generateOverCommentaryBatch } = require('../src/services/commentaryService');
       gemini.isConfigured = () => true;
       gemini.generateText = async (prompt) => {
         capturedPrompt = prompt;
-        return 'NZ Batter 6 takes 3 off IND Bowler 1, taking New Zealand to 159/4.';
+        return JSON.stringify({
+          '10': '16.2: NZ Batter 6 takes 3 off IND Bowler 1, NZ 159/4.',
+        });
       };
 
       const snapA = {
@@ -416,8 +419,10 @@ test('M2 & M6-A isolated database integrity and commentary tests', async (t) => 
       };
       const ballA = {
         matchId: 'match-a',
+        cycle: 1,
         seq: 10,
         innings: 2,
+        over: 16,
         overText: '16.2',
         batsman: 'NZ Batter 6',
         bowler: 'IND Bowler 1',
@@ -431,16 +436,17 @@ test('M2 & M6-A isolated database integrity and commentary tests', async (t) => 
         legalBallsAfter: 98,
       };
 
-      // Returns immediately (non-blocking)
+      // Returns immediately (non-blocking) and persists immediate factual commentary
       const ret = generateCommentaryAsync(ballA, snapA);
       assert.equal(ret, undefined);
       await wait(120);
 
-      assert.match(capturedPrompt, /BATTING team is "New Zealand" \(NZ\)/);
       const commsA = await getCommentaries('match-a');
       const commsB = await getCommentaries('match-b');
       assert.equal(commsA.length, 1);
-      assert.equal(commsA[0].source, 'gemini');
+      assert.equal(commsA[0].source, 'fallback');
+      assert.match(commsA[0].text, /NZ 159\/4/);
+      assert.doesNotMatch(commsA[0].text, /IND 159\/4/);
       assert.equal(commsB.length, 0);
       assert.equal(wsMatchA.length, 1);
       assert.equal(wsMatchB.length, 0);
@@ -449,6 +455,31 @@ test('M2 & M6-A isolated database integrity and commentary tests', async (t) => 
       generateCommentaryAsync(ballA, snapA);
       await wait(80);
       assert.equal(await Commentary.countDocuments({ matchId: 'match-a', seq: 10 }), 1);
+
+      // Over-wise Gemini batch sends explicit battingTeam/bowlingTeam rules & upgrades commentary
+      await Ball.create({
+        ...ballA,
+        ballInOver: 2,
+        displayLabel: '3',
+        description: '3 runs',
+      });
+      const prevKey = process.env.GEMINI_API_KEY;
+      const env = require('../src/config/env');
+      const prevEnvKey = env.GEMINI_API_KEY;
+      env.GEMINI_API_KEY = 'mock_key_for_over_batch_test_12345';
+      try {
+        gemini.resetCircuitBreaker();
+        const batchRes = await generateOverCommentaryBatch('match-a', 1, 2, 16, snapA);
+        assert.equal(batchRes.upgraded, 1);
+        assert.match(capturedPrompt, /BATTING team: "New Zealand" \(NZ\)/);
+        assert.match(capturedPrompt, /BOWLING team: "India" \(IND\)/);
+        const upgraded = await Commentary.findOne({ matchId: 'match-a', seq: 10 }).lean();
+        assert.equal(upgraded.source, 'gemini');
+      } finally {
+        env.GEMINI_API_KEY = prevEnvKey;
+        process.env.GEMINI_API_KEY = prevKey;
+        gemini.resetCircuitBreaker();
+      }
 
       // Gemini failure falls back cleanly using active batting team shortName (NZ)
       gemini.generateText = async () => {

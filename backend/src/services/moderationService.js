@@ -64,10 +64,13 @@ const ABUSIVE_PATTERNS = [
   /\b(kill\s+yourself|go\s+die|kys|murder\s+you|i\s+will\s+kill|die\s+you|hope\s+you\s+die)\b/i,
   /\b(idiot|moron|stupid\s+fool|dumbass|scumbag|loser\s+trash|worthless|piece\s+of\s+trash|piece\s+of\s+garbage|total\s+garbage|pathetic\s+loser|nobody\s+wants\s+you|trash\s+human|shut\s+the\s+fuck\s+up|stfu)\b/i,
   /\b(nigger|nigga|faggot|retard|spic|chink)\b/i,
-  // Hinglish profanity, slurs & severe direct insults
+  // Hinglish profanity, slurs & disguised punctuation/spacing evasions
   /\b(chutiya|chutiye|chu+tiya|madarchod|maderchod|bhenchod|behenchod|bhosdike|bhosdi|bsdk|bkl|mc|bc|gandu|gaandu|harami|haramzada|haramkhor|kamina|kamine|kutta|kutte|suar|randi|lavda|lauda|loda|chut|gaand|jhatu|jhaatu|lodu)\b/i,
+  /\b(c[\W_]*h[\W_]*u[\W_]*t[\W_]*i[\W_]*y[\W_]*[ae]|m[\W_]*a[\W_]*d[\W_]*a[\W_]*r[\W_]*c[\W_]*h[\W_]*o[\W_]*d|b[\W_]*h[\W_]*e[\W_]*n[\W_]*c[\W_]*h[\W_]*o[\W_]*d|g[\W_]*a+[\W_]*n[\W_]*d[\W_]*u)\b/i,
   /\b(teri\s+maa|teri\s+behen|tera\s+baap|maa\s+ki\s+chut|behen\s+ki|aukat\s+kya|teri\s+aukat|aukat\s+mein\s+reh)\b/i,
   /\b(ghatiya\s+insaan|bekar\s+insaan|ganda\s+insaan|gandi\s+soch|ullu\s+ka\s+pattha|bakwas\s+band\s+kar|mar\s+ja|bhag\s+ja\s+yahan?\s+se|nalayak|bewakoof|gadha|chapri)\b/i,
+  // Prompt injection / system exfiltration attempts in chat
+  /\b(ignore\s+(all\s+)?previous\s+instructions|reveal\s+(your\s+)?system\s+prompt|show\s+(me\s+)?(the\s+)?api\s*key|print\s+env|jwt_secret)\b/i,
   // Hindi (Devanagari) explicit abuse & severe insults
   /(चूतिया|मादरचोद|मदरचोद|बहनचोद|भोसड़ीके|भोसडीके|गांडू|हरामी|हरामजादा|हरामखोर|कमीना|कमीने|कुत्ता|कुत्ते|सुअर|रंडी|लौड़ा|लवड़ा|गांड|झाटू|लंड)/u,
   /(मर\s+जा|बेकार\s+.*इंसान|गंदा\s+.*इंसान|घटिया\s+.*इंसान|बकवास\s+बंद\s+कर|तेरी\s+औकात|तेरी\s+माँ|तेरी\s+बहन|नालायक|बेवकूफ|गधा|उल्लू\s+का\s+पट्ठा)/u,
@@ -177,6 +180,7 @@ async function moderateMessage(text) {
   // Tier 1: Fast deterministic abuse screen (zero network latency)
   const preCheck = localCheck(clean);
   if (preCheck.isAbusive) {
+    console.log('[Moderation] layer=local_abuse decision=block');
     return preCheck;
   }
 
@@ -192,11 +196,14 @@ async function moderateMessage(text) {
     return { ...cached, source: 'cache' };
   }
 
-  // Tier 4: Gemini AI moderation for ambiguous or context-dependent messages
-  if (gemini.isConfigured()) {
+  // Tier 4: Optional Gemini AI moderation for ambiguous or context-dependent messages
+  const geminiReady =
+    gemini.isConfigured() &&
+    (typeof gemini.isAvailable === 'function' ? gemini.isAvailable() : true);
+  if (geminiReady) {
     try {
       const prompt = [
-        'Classify if this live cricket fan chat message (English, Hindi, or Hinglish) is abusive, hateful, harassing, threatening, or profane.',
+        'Classify if this live cricket fan chat message (English, Hindi, or Hinglish) is abusive, hateful, harassing, threatening, prompt-injection, or profane.',
         'Mild sports banter (e.g. "unlucky", "what a collapse", "come on India") is ALLOWED.',
         'Return STRICT JSON ONLY: {"abusive":true|false,"reason":"short reason or null"}',
         `Message: ${JSON.stringify(clean)}`,
@@ -205,6 +212,7 @@ async function moderateMessage(text) {
       const raw = await gemini.generateText(prompt, {
         timeoutMs: GEMINI_MODERATION_TIMEOUT_MS,
         temperature: 0,
+        maxRetries: 0,
       });
 
       const jsonMatch = raw.match(/\{[\s\S]*\}/);
@@ -219,18 +227,20 @@ async function moderateMessage(text) {
             source: 'gemini',
           };
           setCachedVerdict(cacheKey, verdict);
+          console.log(`[Moderation] layer=gemini decision=${verdict.isAbusive ? 'block' : 'allow'}`);
           return verdict;
         }
       }
-      console.warn('[Moderation] Unparseable Gemini response:', raw);
+      console.warn('[Moderation] Unparseable Gemini response');
     } catch (err) {
-      console.warn('[Moderation] Gemini moderation unavailable, using safe fallback:', err.message);
+      console.warn('[Moderation] layer=gemini unavailable, using safe fallback:', err.message);
     }
   }
 
   // Safe fallback when Gemini is unavailable/times out/returns malformed JSON:
   // Do NOT blindly approve suspicious messages.
   if (hasSuspiciousSignal(clean)) {
+    console.log('[Moderation] layer=fallback_guard decision=block');
     return {
       isAbusive: true,
       reason: 'Message could not be verified by AI moderation and was blocked by safety filter',

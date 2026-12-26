@@ -31,18 +31,20 @@ function attachWebSocketServer(httpServer, { subscriptions = matchSubscriptions 
       const parsed = url.parse(req.url || '', true);
       matchId = String(parsed.query.matchId || '').trim();
       const rawSince = parsed.query.since;
-      const since =
-        rawSince === undefined || rawSince === ''
-          ? 0
-          : Number.parseInt(String(rawSince), 10);
+      const sinceOmitted = rawSince === undefined || rawSince === '';
+      let since = 0;
 
       if (!matchId) {
         ws.close(1008, 'Missing required matchId query parameter');
         return;
       }
-      if (!Number.isInteger(since) || since < 0) {
-        ws.close(1008, 'Invalid since query parameter');
-        return;
+      if (!sinceOmitted) {
+        const sinceStr = String(rawSince).trim();
+        if (!/^\d+$/.test(sinceStr)) {
+          ws.close(1008, 'Invalid since query parameter');
+          return;
+        }
+        since = Number.parseInt(sinceStr, 10);
       }
 
       const match = await Match.findById(matchId).select('_id lastSeq currentCycle score wickets legalBalls status currentInnings simulatorStatus target resultText teamA teamB battingTeam').lean();
@@ -78,6 +80,13 @@ function attachWebSocketServer(httpServer, { subscriptions = matchSubscriptions 
       // STEP 2: Capture high-water sequence H after subscription is active
       const latestBall = await Ball.findOne({ matchId }).sort({ seq: -1 }).select('seq').lean();
       const highWaterSeq = latestBall ? latestBall.seq : 0;
+
+      // When `since` is omitted on a fresh connect, start at the latest seq instead of dumping full history.
+      // Explicit `since=0` preserves full replay contract.
+      if (sinceOmitted) {
+        since = highWaterSeq;
+        clientState.lastSentSeq = highWaterSeq;
+      }
 
       // Send current match metadata snapshot (informational)
       if (ws.readyState === 1) {

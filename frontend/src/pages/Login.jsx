@@ -155,13 +155,13 @@ export default function Login() {
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Enter your password"
                     autoComplete="current-password"
-                    className="w-full pl-10 pr-10 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
+                    className="w-full pl-10 pr-12 py-2.5 rounded-DEFAULT bg-surface-container-high border border-outline text-on-surface placeholder-on-surface-variant font-body text-body-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus:border-primary"
                   />
                   <button
                     type="button"
                     aria-label="Toggle password visibility"
                     onClick={() => setShowPassword((v) => !v)}
-                    className="absolute right-3 text-on-surface-variant hover:text-on-surface"
+                    className="absolute right-0.5 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-DEFAULT text-on-surface-variant hover:text-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     <IconEye className="w-4 h-4" />
                   </button>

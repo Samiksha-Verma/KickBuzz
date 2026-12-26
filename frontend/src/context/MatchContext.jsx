@@ -1,4 +1,12 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useEffect,
+  useCallback,
+  useMemo,
+  useRef,
+} from 'react';
 import { fetchMatches } from '../services/matchService';
 import { isConnectivityError } from '../utils/offlineStatus';
 
@@ -10,8 +18,11 @@ export function MatchProvider({ children }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [serverUnavailable, setServerUnavailable] = useState(false);
+  const inFlightRef = useRef(false);
 
   const refreshMatches = useCallback(async () => {
+    if (inFlightRef.current) return null;
+    inFlightRef.current = true;
     try {
       const list = await fetchMatches();
       setMatches(list);
@@ -25,14 +36,31 @@ export function MatchProvider({ children }) {
       }
       return [];
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
     refreshMatches();
-    const timer = setInterval(refreshMatches, 4000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      refreshMatches();
+    }, 4000);
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        refreshMatches();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+    return () => {
+      clearInterval(timer);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+    };
   }, [refreshMatches]);
 
   const liveMatches = useMemo(() => matches.filter((m) => m.status === 'live'), [matches]);
